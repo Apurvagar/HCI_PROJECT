@@ -270,7 +270,7 @@ async function startCamera() {
       runningMode:"VIDEO",numHands:1
     });
     $("cameraBtn").textContent="Stop camera"; $("gestureBtn").disabled=false;
-    $("gestureStatus").textContent="Camera ready. Enable gestures when your hand is visible.";
+    $("gestureStatus").textContent="Camera ready. Enable gestures, then point with your index finger to scroll or swipe.";
     if(detectionTimer)clearInterval(detectionTimer); detectionTimer=setInterval(detectGesture,100);
   } catch(e) {
     console.error(e); $("gestureStatus").textContent="Camera or hand-tracking could not start. Check camera permission and reload.";
@@ -290,7 +290,7 @@ $("gestureBtn").addEventListener("click",()=>{
   $("gestureBtn").textContent=gestureEnabled?"Disable gestures":"Enable gestures";
   $("gestureBadge").textContent=gestureEnabled?"On":"Off";
   $("gestureBadge").classList.toggle("live",gestureEnabled);
-  $("gestureStatus").textContent=gestureEnabled?"Show an open palm to activate, then point at a file.":"Gesture control paused.";
+  $("gestureStatus").textContent=gestureEnabled?"Point with only your index finger. Move up/down to scroll; swipe left/right to change file or PDF page.":"Gesture control paused.";
 });
 let lastVideoTime=-1;
 let previousFingerX=null, previousFingerY=null, lastSwipeAt=0, lastPinch=false, lastTriggeredGesture="";
@@ -306,12 +306,33 @@ function detectGesture() {
   const cursor=$("virtualCursor");
   const px=Math.max(0,Math.min(100,(1-lm[8].x)*100)), py=Math.max(0,Math.min(100,lm[8].y*100));
   if(cursor){cursor.style.left=px+"%";cursor.style.top=py+"%";}
-  if(previousFingerX!==null && Date.now()-lastSwipeAt>900) {
-    const dx=lm[8].x-previousFingerX, dy=lm[8].y-previousFingerY;
-    if(Math.abs(dy)>0.19){window.scrollBy({top:dy>0?420:-420,behavior:"smooth"});lastSwipeAt=Date.now();addActivity("Gesture scroll",dy>0?"Down":"Up");}
-    else if(Math.abs(dx)>0.24){window.scrollBy({top:0,left:dx>0?300:-300,behavior:"smooth"});lastSwipeAt=Date.now();}
+  // Track a stable pointing gesture from an anchor instead of comparing only
+  // adjacent video frames (which made slow finger movements almost impossible).
+  if(gesture === "point") {
+    if(previousFingerX === null) {
+      previousFingerX=lm[8].x; previousFingerY=lm[8].y;
+    } else if(Date.now()-lastSwipeAt>650) {
+      // Camera preview is mirrored, so invert horizontal landmark movement.
+      const dx=previousFingerX-lm[8].x;
+      const dy=lm[8].y-previousFingerY;
+      if(Math.abs(dy)>0.105 && Math.abs(dy)>Math.abs(dx)*1.15) {
+        const direction=dy>0?"Down":"Up";
+        window.scrollBy({top:dy>0?520:-520,behavior:"smooth"});
+        lastSwipeAt=Date.now(); previousFingerX=lm[8].x; previousFingerY=lm[8].y;
+        addActivity("Gesture scroll",direction);
+        $("gestureStatus").textContent=`Index-finger scroll ${direction.toLowerCase()}.`;
+      } else if(Math.abs(dx)>0.16 && Math.abs(dx)>Math.abs(dy)*1.15) {
+        const direction=dx>0?"Right":"Left";
+        if(currentPdf) renderPdfPage(direction==="Right"?Math.min(currentPdf.numPages,pdfPage+1):Math.max(1,pdfPage-1));
+        else if(files.length) selectFile(Math.max(0,Math.min(files.length-1,selectedIndex+(direction==="Right"?1:-1))));
+        lastSwipeAt=Date.now(); previousFingerX=lm[8].x; previousFingerY=lm[8].y;
+        addActivity("Gesture swipe",direction);
+        $("gestureStatus").textContent=`Index-finger swipe ${direction.toLowerCase()}.`;
+      }
+    }
+  } else {
+    previousFingerX=null; previousFingerY=null;
   }
-  previousFingerX=lm[8].x;previousFingerY=lm[8].y;
   if(gesture!==lastGesture){lastGesture=gesture;gestureSince=Date.now();lastPinch=false;lastTriggeredGesture="";return;}
   if(Date.now()-gestureSince<550 || Date.now()-lastActionAt<1050 || gesture===lastTriggeredGesture) return;
   if(gesture==="open") {
