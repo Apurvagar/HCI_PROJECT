@@ -2,6 +2,7 @@ const express = require('express');
 const http = require('http');
 const path = require('path');
 const { Server } = require('socket.io');
+const QRCode = require('qrcode');
 
 const app = express();
 const server = http.createServer(app);
@@ -12,6 +13,27 @@ const io = new Server(server, {
 const PORT = process.env.PORT || 3000;
 
 app.use(express.static(path.join(__dirname, 'public')));
+
+// Generate QR codes on the server so the browser does not depend on a third-party CDN.
+app.get('/api/qr', async (req, res) => {
+  const text = String(req.query.text || '').trim();
+  if (!text || text.length > 200) {
+    return res.status(400).send('A QR value between 1 and 200 characters is required.');
+  }
+  try {
+    const png = await QRCode.toBuffer(text, {
+      type: 'png', width: 240, margin: 2,
+      errorCorrectionLevel: 'M',
+      color: { dark: '#0b1220', light: '#ffffff' }
+    });
+    res.set('Content-Type', 'image/png');
+    res.set('Cache-Control', 'no-store');
+    return res.status(200).send(png);
+  } catch (error) {
+    console.error('QR generation failed:', error);
+    return res.status(500).send('QR generation failed.');
+  }
+});
 app.get('/health', (_req, res) => res.status(200).send('ok'));
 app.get('*', (_req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 
