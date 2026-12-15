@@ -18,3 +18,9 @@ body:has(#gestureBadge.live) .virtual-cursor{display:block}
 .dashboard-metrics b{font-size:1.4rem}.dashboard-metrics small{color:var(--muted,#98a6bc)}
 #sendFolderBtn{white-space:nowrap}
 @media(max-width:850px){.feature-grid{grid-template-columns:1fr}.room-tools button{flex:1}}
+
+
+/* Fix: ensure the camera placeholder is hidden when its HTML hidden attribute is set. */
+.camera-placeholder[hidden] {
+  display: none !important;
+}
