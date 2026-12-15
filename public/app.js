@@ -270,7 +270,7 @@ async function startCamera() {
       runningMode:"VIDEO",numHands:1
     });
     $("cameraBtn").textContent="Stop camera"; $("gestureBtn").disabled=false;
-    $("gestureStatus").textContent="Camera ready. Enable gestures, then point with your index finger to scroll or swipe.";
+    $("gestureStatus").textContent="Camera ready. Enable gestures. Move an open palm up/down to scroll; use your index finger to swipe left/right.";
     if(detectionTimer)clearInterval(detectionTimer); detectionTimer=setInterval(detectGesture,100);
   } catch(e) {
     console.error(e); $("gestureStatus").textContent="Camera or hand-tracking could not start. Check camera permission and reload.";
@@ -290,10 +290,10 @@ $("gestureBtn").addEventListener("click",()=>{
   $("gestureBtn").textContent=gestureEnabled?"Disable gestures":"Enable gestures";
   $("gestureBadge").textContent=gestureEnabled?"On":"Off";
   $("gestureBadge").classList.toggle("live",gestureEnabled);
-  $("gestureStatus").textContent=gestureEnabled?"Point with only your index finger. Move up/down to scroll; swipe left/right to change file or PDF page.":"Gesture control paused.";
+  $("gestureStatus").textContent=gestureEnabled?"Open your palm and move it up/down to scroll. Use your index finger to swipe left/right.":"Gesture control paused.";
 });
 let lastVideoTime=-1;
-let previousFingerX=null, previousFingerY=null, lastSwipeAt=0, lastPinch=false, lastTriggeredGesture="";
+let previousFingerX=null, previousFingerY=null, previousPalmY=null, lastPalmScrollAt=0, lastSwipeAt=0, lastPinch=false, lastTriggeredGesture="";
 function detectGesture() {
   if(!landmarker || !$("camera").videoWidth) return;
   const video=$("camera");
@@ -308,6 +308,23 @@ function detectGesture() {
   if(cursor){cursor.style.left=px+"%";cursor.style.top=py+"%";}
   // Track a stable pointing gesture from an anchor instead of comparing only
   // adjacent video frames (which made slow finger movements almost impossible).
+  // Open-palm vertical movement is the dedicated scroll gesture.
+  // Landmark 9 tracks the palm base and is steadier than a fingertip.
+  if(gesture === "open") {
+    const palmY=lm[9].y;
+    if(previousPalmY !== null) {
+      const palmDelta=palmY-previousPalmY;
+      if(Math.abs(palmDelta)>0.018 && Date.now()-lastPalmScrollAt>70) {
+        const scrollAmount=Math.max(-180,Math.min(180,palmDelta*1500));
+        window.scrollBy({top:scrollAmount,behavior:"auto"});
+        lastPalmScrollAt=Date.now();
+        $("gestureStatus").textContent=scrollAmount>0?"Open-palm scroll down.":"Open-palm scroll up.";
+      }
+    }
+    previousPalmY=palmY;
+  } else {
+    previousPalmY=null;
+  }
   if(gesture === "point") {
     if(previousFingerX === null) {
       previousFingerX=lm[8].x; previousFingerY=lm[8].y;
