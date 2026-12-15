@@ -1,0 +1,17 @@
+# Version 3.0.0 — Gesture HCI
+
+## Added
+- PDF presentation viewer with next/previous navigation.
+- In-app audio/video player controls.
+- Browser speech-recognition command support.
+- Virtual cursor preview and pinch-to-click interaction.
+- Generated room codes, QR display and QR scanning where supported.
+- Folder packaging into a ZIP archive for peer-to-peer transfer.
+- Dashboard counters for sent, received, gesture and voice activity.
+- Expanded gesture vocabulary and action cooldown/latching.
+- Neutral project branding (no AirShare product name).
+
+## Notes
+- This is an upgraded prototype, not a fully production-hardened application.
+- Browser APIs and CDN availability affect QR scanning, speech recognition, PDF rendering and ZIP creation.
+- Live end-to-end browser testing on two devices is still required.
