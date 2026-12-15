@@ -21,13 +21,14 @@ A browser-based prototype combining hand tracking, voice commands, peer-to-peer 
 
 ## Gesture controls
 - Open palm: activate gesture mode.
-- Index finger: move the in-app cursor / navigate file list.
+- Open palm: move your whole hand up/down to scroll the page.
+- Index finger: move the in-app cursor / navigate file list; swipe left/right to change file or PDF page.
 - Pinch: click or select an in-app control.
 - Thumbs up: confirm current file selection.
 - Closed fist: send selected file.
 - Victory sign: next PDF slide (or clear selection when no PDF is open).
 - Three fingers: previous PDF slide.
-- Vertical hand movement: scroll the page.
+- Vertical movement with an open palm: scroll the page up/down. Keep the palm facing the camera and move the hand steadily.
 
 Gesture recognition is heuristic and must be calibrated and tested under different lighting, camera angles, and users. Do not treat the current gesture classifier as a trained model or assume a measured accuracy.
 
@@ -46,8 +47,8 @@ Gesture recognition is heuristic and must be calibrated and tested under differe
 Test on two separate devices and verify room joining, connection establishment, file transfer, folder ZIP transfer, received archive integrity, PDF navigation, media playback, gesture stability, voice command support, QR fallback, and activity logging. Record actual measurements before reporting performance in a research paper.
 
 
-### Index-finger scroll and swipe controls
-- Enable the camera and gesture controls, then hold up only your index finger.
-- Move the index finger up or down to scroll the page.
-- Swipe left or right to move between selected files, or between PDF pages when a PDF is open.
-- Use deliberate movements; the gesture recognizer uses a movement threshold and a short cooldown to avoid accidental repeats.
+### Open-palm scrolling and index-finger swipe controls
+- Enable the camera and gesture controls.
+- For scrolling, show an open palm (all fingers extended) and move your whole hand up or down.
+- For navigation, hold up only your index finger and swipe left or right to move between files, or between PDF pages when a PDF is open.
+- Keep your hand visible and move deliberately; the recognizer uses movement thresholds to reduce accidental actions.

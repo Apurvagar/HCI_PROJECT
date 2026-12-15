@@ -21,3 +21,9 @@
 - Removed the browser-side QR CDN dependency, which could fail to load on some networks.
 - Added `/api/qr` PNG endpoint and visible fallback messaging.
 - Preserved the camera CSS fix from the previous build.
+
+
+## Open-palm scrolling update
+- Changed vertical page scrolling to use an open-palm up/down movement.
+- Kept index-finger left/right swipes for file and PDF navigation.
+- Updated on-screen guidance and README gesture instructions.
