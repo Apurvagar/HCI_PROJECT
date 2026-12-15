@@ -44,3 +44,10 @@ Gesture recognition is heuristic and must be calibrated and tested under differe
 
 ## Testing checklist
 Test on two separate devices and verify room joining, connection establishment, file transfer, folder ZIP transfer, received archive integrity, PDF navigation, media playback, gesture stability, voice command support, QR fallback, and activity logging. Record actual measurements before reporting performance in a research paper.
+
+
+### Index-finger scroll and swipe controls
+- Enable the camera and gesture controls, then hold up only your index finger.
+- Move the index finger up or down to scroll the page.
+- Swipe left or right to move between selected files, or between PDF pages when a PDF is open.
+- Use deliberate movements; the gesture recognizer uses a movement threshold and a short cooldown to avoid accidental repeats.

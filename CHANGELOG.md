@@ -15,3 +15,9 @@
 - This is an upgraded prototype, not a fully production-hardened application.
 - Browser APIs and CDN availability affect QR scanning, speech recognition, PDF rendering and ZIP creation.
 - Live end-to-end browser testing on two devices is still required.
+
+## QR generation fix
+- Moved QR image generation to the Node.js server using the `qrcode` npm package.
+- Removed the browser-side QR CDN dependency, which could fail to load on some networks.
+- Added `/api/qr` PNG endpoint and visible fallback messaging.
+- Preserved the camera CSS fix from the previous build.
