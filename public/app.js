@@ -377,10 +377,26 @@ $("createRoomBtn")?.addEventListener("click",()=>{
   $("roomCode").value=code;setStatus("Room code generated. Share it with the other device and join.");addActivity("Room code created",code);
 });
 $("showQrBtn")?.addEventListener("click",()=>{
-  const code=$("roomCode").value.trim().toUpperCase();if(!code){setStatus("Generate or enter a room code first.");return;}
-  const box=$("qrBox");box.hidden=false;box.replaceChildren();
-  if(window.QRCode)QRCode.toCanvas(code,{width:180,margin:2},(err,canvas)=>{if(!err)box.append(canvas);});
-  else box.textContent="QR generator unavailable. Use the room code.";
+  const code=$("roomCode").value.trim().toUpperCase();
+  if(!code){setStatus("Generate or enter a room code first.");return;}
+  const box=$("qrBox");
+  if(!box)return;
+  box.hidden=false;
+  box.replaceChildren();
+  const image=document.createElement("img");
+  image.alt="QR code for room "+code;
+  image.width=240;
+  image.height=240;
+  image.style.display="block";
+  image.style.maxWidth="100%";
+  image.style.height="auto";
+  image.onload=()=>setStatus("QR code ready. Scan it from the other device to join room "+code+".");
+  image.onerror=()=>{
+    box.textContent="QR generation failed. You can still join using the room code: "+code;
+    setStatus("Could not generate QR code. Please use the room code.");
+  };
+  image.src="/api/qr?text="+encodeURIComponent(code);
+  box.append(image);
 });
 $("scanQrBtn")?.addEventListener("click",async()=>{
   if(!("BarcodeDetector" in window)){setStatus("QR scanning is not supported by this browser. Enter the room code manually.");return;}
