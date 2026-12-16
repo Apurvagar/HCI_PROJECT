@@ -52,3 +52,10 @@ Test on two separate devices and verify room joining, connection establishment, 
 - For scrolling, show an open palm (all fingers extended) and move your whole hand up or down.
 - For navigation, hold up only your index finger and swipe left or right to move between files, or between PDF pages when a PDF is open.
 - Keep your hand visible and move deliberately; the recognizer uses movement thresholds to reduce accidental actions.
+
+
+### Updated gesture and transfer dashboard behavior
+- Hold a V-sign (index and middle fingers extended) and move the hand vertically to scroll the page.
+- Move the V-sign horizontally to navigate between files or PDF pages.
+- Pointing is reserved for the virtual cursor and does not scroll.
+- Transfer activity is displayed in a compact sticky panel below the top navigation so sent/received status remains visible while scrolling.

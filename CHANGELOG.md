@@ -27,3 +27,10 @@
 - Changed vertical page scrolling to use an open-palm up/down movement.
 - Kept index-finger left/right swipes for file and PDF navigation.
 - Updated on-screen guidance and README gesture instructions.
+
+
+## V-sign scrolling and persistent transfer status
+- Replaced point/open-palm page scrolling with a two-finger V-sign movement.
+- Vertical V-sign motion scrolls the page; horizontal V-sign motion navigates files/PDF pages.
+- Pointing is reserved for the virtual cursor.
+- Moved transfer activity to a sticky compact dashboard below the top navigation so transfer feedback stays visible during page scrolling.
