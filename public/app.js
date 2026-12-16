@@ -270,7 +270,7 @@ async function startCamera() {
       runningMode:"VIDEO",numHands:1
     });
     $("cameraBtn").textContent="Stop camera"; $("gestureBtn").disabled=false;
-    $("gestureStatus").textContent="Camera ready. Enable gestures. Move an open palm up/down to scroll; use your index finger to swipe left/right.";
+    $("gestureStatus").textContent="Camera ready. Enable gestures. Use a V-sign (index + middle fingers) and move up/down to scroll or left/right to navigate.";
     if(detectionTimer)clearInterval(detectionTimer); detectionTimer=setInterval(detectGesture,100);
   } catch(e) {
     console.error(e); $("gestureStatus").textContent="Camera or hand-tracking could not start. Check camera permission and reload.";
@@ -290,10 +290,10 @@ $("gestureBtn").addEventListener("click",()=>{
   $("gestureBtn").textContent=gestureEnabled?"Disable gestures":"Enable gestures";
   $("gestureBadge").textContent=gestureEnabled?"On":"Off";
   $("gestureBadge").classList.toggle("live",gestureEnabled);
-  $("gestureStatus").textContent=gestureEnabled?"Open your palm and move it up/down to scroll. Use your index finger to swipe left/right.":"Gesture control paused.";
+  $("gestureStatus").textContent=gestureEnabled?"Show a V-sign (index + middle fingers). Move it up/down to scroll, or left/right to navigate. Pointing only controls the cursor.":"Gesture control paused.";
 });
 let lastVideoTime=-1;
-let previousFingerX=null, previousFingerY=null, previousPalmY=null, lastPalmScrollAt=0, lastSwipeAt=0, lastPinch=false, lastTriggeredGesture="";
+let previousFingerX=null, previousFingerY=null, previousVSignX=null, previousVSignY=null, lastVSignActionAt=0, lastPinch=false, lastTriggeredGesture="";
 function detectGesture() {
   if(!landmarker || !$("camera").videoWidth) return;
   const video=$("camera");
@@ -306,47 +306,36 @@ function detectGesture() {
   const cursor=$("virtualCursor");
   const px=Math.max(0,Math.min(100,(1-lm[8].x)*100)), py=Math.max(0,Math.min(100,lm[8].y*100));
   if(cursor){cursor.style.left=px+"%";cursor.style.top=py+"%";}
-  // Track a stable pointing gesture from an anchor instead of comparing only
-  // adjacent video frames (which made slow finger movements almost impossible).
-  // Open-palm vertical movement is the dedicated scroll gesture.
-  // Landmark 9 tracks the palm base and is steadier than a fingertip.
-  if(gesture === "open") {
-    const palmY=lm[9].y;
-    if(previousPalmY !== null) {
-      const palmDelta=palmY-previousPalmY;
-      if(Math.abs(palmDelta)>0.018 && Date.now()-lastPalmScrollAt>70) {
-        const scrollAmount=Math.max(-180,Math.min(180,palmDelta*1500));
-        window.scrollBy({top:scrollAmount,behavior:"auto"});
-        lastPalmScrollAt=Date.now();
-        $("gestureStatus").textContent=scrollAmount>0?"Open-palm scroll down.":"Open-palm scroll up.";
-      }
-    }
-    previousPalmY=palmY;
-  } else {
-    previousPalmY=null;
-  }
-  if(gesture === "point") {
-    if(previousFingerX === null) {
-      previousFingerX=lm[8].x; previousFingerY=lm[8].y;
-    } else if(Date.now()-lastSwipeAt>650) {
-      // Camera preview is mirrored, so invert horizontal landmark movement.
-      const dx=previousFingerX-lm[8].x;
-      const dy=lm[8].y-previousFingerY;
-      if(Math.abs(dy)>0.105 && Math.abs(dy)>Math.abs(dx)*1.15) {
+  // V-sign (index + middle fingers) is the only gesture for page movement.
+  // Vertical V-sign movement scrolls; horizontal V-sign movement navigates files/PDF pages.
+  if(gesture === "victory") {
+    if(previousVSignX === null) {
+      previousVSignX=lm[9].x; previousVSignY=lm[9].y;
+    } else if(Date.now()-lastVSignActionAt>500) {
+      const dx=previousVSignX-lm[9].x; // camera preview is mirrored
+      const dy=lm[9].y-previousVSignY;
+      if(Math.abs(dy)>0.055 && Math.abs(dy)>Math.abs(dx)*1.2) {
         const direction=dy>0?"Down":"Up";
-        window.scrollBy({top:dy>0?520:-520,behavior:"smooth"});
-        lastSwipeAt=Date.now(); previousFingerX=lm[8].x; previousFingerY=lm[8].y;
+        window.scrollBy({top:dy>0?460:-460,behavior:"smooth"});
         addActivity("Gesture scroll",direction);
-        $("gestureStatus").textContent=`Index-finger scroll ${direction.toLowerCase()}.`;
-      } else if(Math.abs(dx)>0.16 && Math.abs(dx)>Math.abs(dy)*1.15) {
+        $("gestureStatus").textContent=`V-sign scroll ${direction.toLowerCase()}.`;
+        lastVSignActionAt=Date.now(); previousVSignX=lm[9].x; previousVSignY=lm[9].y;
+      } else if(Math.abs(dx)>0.12 && Math.abs(dx)>Math.abs(dy)*1.2) {
         const direction=dx>0?"Right":"Left";
         if(currentPdf) renderPdfPage(direction==="Right"?Math.min(currentPdf.numPages,pdfPage+1):Math.max(1,pdfPage-1));
         else if(files.length) selectFile(Math.max(0,Math.min(files.length-1,selectedIndex+(direction==="Right"?1:-1))));
-        lastSwipeAt=Date.now(); previousFingerX=lm[8].x; previousFingerY=lm[8].y;
         addActivity("Gesture swipe",direction);
-        $("gestureStatus").textContent=`Index-finger swipe ${direction.toLowerCase()}.`;
+        $("gestureStatus").textContent=`V-sign swipe ${direction.toLowerCase()}.`;
+        lastVSignActionAt=Date.now(); previousVSignX=lm[9].x; previousVSignY=lm[9].y;
       }
     }
+  } else {
+    previousVSignX=null; previousVSignY=null;
+  }
+  // Pointing is reserved for the virtual cursor; it no longer scrolls the page.
+  if(gesture === "point") {
+    if(files.length){const index=Math.min(files.length-1,Math.max(0,Math.floor(lm[8].y*files.length)));}
+    if(previousFingerX === null) { previousFingerX=lm[8].x; previousFingerY=lm[8].y; }
   } else {
     previousFingerX=null; previousFingerY=null;
   }

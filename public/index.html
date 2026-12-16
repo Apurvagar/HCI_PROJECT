@@ -15,6 +15,12 @@
   <span class="secure-note">Private, peer-to-peer transfers</span>
 </header>
 <main class="wrap">
+  <section class="panel activity-panel">
+    <div class="section-heading"><div><span class="step">04</span><h2>Transfer activity</h2></div><span id="transferCount" class="muted">No transfers yet</span></div>
+    <div class="dashboard-metrics"><div><b id="sentMetric">0</b><small>Sent</small></div><div><b id="receivedMetric">0</b><small>Received</small></div><div><b id="gestureMetric">0</b><small>Gesture actions</small></div><div><b id="voiceMetric">0</b><small>Voice commands</small></div></div>
+    <div id="activityList" class="activity-list"><div class="activity-empty">Your sent and received files will appear here.</div></div>
+  </section>
+
   <section class="hero">
     <div class="eyebrow">HAND GESTURE FILE SHARING</div>
     <h1>Move files with<br><span>just a gesture.</span></h1>
@@ -66,14 +72,14 @@
       <div class="camera-actions"><button id="cameraBtn" class="primary">Start camera</button><button id="gestureBtn" class="secondary" disabled>Enable gestures</button></div>
       <p class="hint" id="gestureStatus">Camera permission is requested only when you press Start camera.</p>
       <div class="gesture-guide">
-        <div><span>✋</span><b>Open palm</b><small>Enable gesture mode</small></div>
-        <div><span>☝️</span><b>Index finger</b><small>Move up/down to scroll; swipe left/right to change file or PDF page</small></div>
+        <div><span>✌️</span><b>V-sign (two fingers)</b><small>Move up/down to scroll; left/right to navigate</small></div>
+        <div><span>☝️</span><b>Index finger</b><small>Move the virtual cursor only</small></div>
         <div><span>🤏</span><b>Pinch</b><small>Click / select</small></div>
         <div><span>👍</span><b>Thumbs up</b><small>Confirm selection</small></div>
         <div><span>✊</span><b>Fist</b><small>Send selected file</small></div>
         <div><span>✌️</span><b>Victory</b><small>Next slide</small></div>
         <div><span>🤟</span><b>Three fingers</b><small>Previous slide</small></div>
-        <div><span>👋</span><b>Swipe</b><small>Use index finger: left/right to navigate, up/down to scroll</small></div>
+        <div><span>↕️</span><b>V-sign movement</b><small>Up/down scrolls the page; left/right changes file or PDF page</small></div>
       </div>
     </section>
   </div>
@@ -105,11 +111,6 @@
       <div class="cursor-demo"><span id="virtualCursor" class="virtual-cursor"></span><span>Cursor preview area</span></div>
     </section>
   </div>
-  <section class="panel activity-panel">
-    <div class="section-heading"><div><span class="step">04</span><h2>Transfer activity</h2></div><span id="transferCount" class="muted">No transfers yet</span></div>
-    <div class="dashboard-metrics"><div><b id="sentMetric">0</b><small>Sent</small></div><div><b id="receivedMetric">0</b><small>Received</small></div><div><b id="gestureMetric">0</b><small>Gesture actions</small></div><div><b id="voiceMetric">0</b><small>Voice commands</small></div></div>
-    <div id="activityList" class="activity-list"><div class="activity-empty">Your sent and received files will appear here.</div></div>
-  </section>
   <footer>Gesture HCI · Peer-to-peer transfers operate directly between connected browsers when network conditions allow.</footer>
 </main>
 <script type="module" src="https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm"></script>
