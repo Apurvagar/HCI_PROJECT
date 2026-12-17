@@ -55,7 +55,8 @@ Test on two separate devices and verify room joining, connection establishment, 
 
 
 ### Updated gesture and transfer dashboard behavior
-- Hold a V-sign (index and middle fingers extended) and move the hand vertically to scroll the page.
+- Thumbs up: scroll up; thumbs down: scroll down.
+- V-sign: move left/right for horizontal file or PDF navigation.
 - Move the V-sign horizontally to navigate between files or PDF pages.
 - Pointing is reserved for the virtual cursor and does not scroll.
 - Transfer activity is displayed in a compact sticky panel below the top navigation so sent/received status remains visible while scrolling.

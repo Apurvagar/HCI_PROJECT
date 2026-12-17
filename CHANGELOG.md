@@ -1,3 +1,13 @@
+# Changelog
+
+## Gesture update
+- Thumbs up scrolls the page upward.
+- Thumbs down scrolls the page downward.
+- V-sign movement is reserved for horizontal file/PDF navigation.
+- Index pointing remains the virtual cursor gesture; pinch remains click.
+- Transfer activity dashboard stays sticky below the top navigation while scrolling.
+- Preserves the existing camera placeholder visibility fix and server-side QR generation.
+
 # Version 3.0.0 — Gesture HCI
 
 ## Added
