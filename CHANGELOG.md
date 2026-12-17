@@ -52,3 +52,12 @@
 - Made the layout stack naturally on smaller screens.
 - Prioritized thumb-direction recognition before finger-count gestures and relaxed thresholds to reduce tilted-fist misclassification.
 - Kept thumbs-up/down scrolling, V-sign horizontal navigation, and index-finger cursor behavior.
+
+## Professional workspace and privacy update
+- Added a room-entry screen and a post-join workspace with left-side section navigation.
+- Separated Dashboard, Files, Camera & Gestures, Presentation, Voice Control, Settings, Privacy & Security, and Help views.
+- Enlarged the camera preview and added a live hand-landmark skeleton overlay drawn from MediaPipe tracking results.
+- Added a presentation gesture mode using rightward hand movement for next slide and leftward movement for previous slide. Detection range still depends on camera and environment and must be tested in the presentation room.
+- Added receiver approval before file contents are transmitted. The receiver can accept or decline an incoming file request.
+- Added friendly success notifications and a Help section with usage and troubleshooting steps.
+- Added privacy/security information that describes the current WebRTC transfer and signalling design without promising identity verification or guaranteed security.

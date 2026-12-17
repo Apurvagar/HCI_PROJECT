@@ -60,3 +60,8 @@ Test on two separate devices and verify room joining, connection establishment, 
 - Move the V-sign horizontally to navigate between files or PDF pages.
 - Pointing is reserved for the virtual cursor and does not scroll.
 - Transfer activity is displayed in a compact sticky panel below the top navigation so sent/received status remains visible while scrolling.
+
+## Workspace navigation and file approval
+After joining a room, the app opens a left-navigation workspace with Dashboard, Files, Camera & Gestures, Presentation, Voice Control, Settings, Privacy & Security, and Help. The camera preview includes a live MediaPipe hand-landmark overlay. Presentation gesture mode maps a rightward hand movement to next slide and a leftward movement to previous slide.
+
+Incoming file transfers display an approval prompt on the receiving device. File contents are sent only after acceptance; declining or timing out cancels that transfer request. WebRTC data channels are protected by DTLS when established. Room codes are not passwords, and the signalling server still coordinates peer discovery and connection setup. Deploy over HTTPS and share room codes only with trusted people. Camera distance and gesture accuracy should be tested under the actual presentation lighting and camera setup.
