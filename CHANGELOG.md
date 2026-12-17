@@ -44,3 +44,11 @@
 - Vertical V-sign motion scrolls the page; horizontal V-sign motion navigates files/PDF pages.
 - Pointing is reserved for the virtual cursor.
 - Moved transfer activity to a sticky compact dashboard below the top navigation so transfer feedback stays visible during page scrolling.
+
+
+## Horizontal dashboard update
+- Reorganized the desktop first screen into a two-row horizontal dashboard: room connection and transfer activity above file selection and live camera.
+- Kept the four main controls together in a viewport-height dashboard while additional features remain below.
+- Made the layout stack naturally on smaller screens.
+- Prioritized thumb-direction recognition before finger-count gestures and relaxed thresholds to reduce tilted-fist misclassification.
+- Kept thumbs-up/down scrolling, V-sign horizontal navigation, and index-finger cursor behavior.
