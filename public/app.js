@@ -195,47 +195,58 @@ $("sendBtn").addEventListener("click",()=>sendSelected());
 
 async function sendSelected() {
   const file=files[selectedIndex]; if(!file) return;
-  const ready=[...peers.entries()].filter(([,p])=>p.channel?.readyState==="open");
-  if(!ready.length) { setStatus("No connected receiving devices yet."); return; }
-  const transferId=crypto.randomUUID();
-  const metadata={type:"file-start",transferId,name:file.name,relativePath:file.webkitRelativePath||file.name,size:file.size,mime:file.type||"application/octet-stream",lastModified:file.lastModified};
-  let sent=0;
-  for(const [id,entry] of ready) {
-    const ch=entry.channel;
-    try {
-      ch.send(JSON.stringify(metadata));
-      for(let offset=0;offset<file.size;offset+=CHUNK) {
-        const chunk=file.slice(offset,Math.min(offset+CHUNK,file.size));
-        const buffer=await chunk.arrayBuffer();
-        while(ch.bufferedAmount > 1024*1024) await new Promise(r=>setTimeout(r,30));
-        ch.send(buffer);
+  const ready=[...peers.entries()].filter(([,p])=>p.channel?.readyState==='open');
+  if(!ready.length){setStatus('No connected receiving devices yet.');return;}
+  let approved=0;
+  for(const [id,entry] of ready){
+    const transferId=crypto.randomUUID();
+    const request={type:'file-request',transferId,name:file.name,relativePath:file.webkitRelativePath||file.name,size:file.size,mime:file.type||'application/octet-stream'};
+    const accepted=await new Promise(resolve=>{
+      const timeout=setTimeout(()=>{pendingTransfers.delete(transferId);resolve(false);},60000);
+      pendingTransfers.set(transferId,{resolve:value=>{clearTimeout(timeout);pendingTransfers.delete(transferId);resolve(value);}});
+      entry.channel.send(JSON.stringify(request));
+    });
+    if(!accepted) continue;
+    try{
+      entry.channel.send(JSON.stringify({...request,type:'file-start'}));
+      for(let offset=0;offset<file.size;offset+=CHUNK){
+        const buffer=await file.slice(offset,Math.min(offset+CHUNK,file.size)).arrayBuffer();
+        while(entry.channel.bufferedAmount>1024*1024) await new Promise(r=>setTimeout(r,30));
+        entry.channel.send(buffer);
       }
-      ch.send(JSON.stringify({type:"file-end",transferId}));
-      sent++;
-    } catch(e) { console.error(e); }
+      entry.channel.send(JSON.stringify({type:'file-end',transferId})); approved++;
+    }catch(error){console.error(error);}
   }
-  addActivity(`Sent ${file.name}`,`To ${sent} device(s) · ${prettySize(file.size)}`);
-  setStatus(`Transfer sent to ${sent} connected device(s).`);
+  if(approved){addActivity(`Sent ${file.name}`,`Accepted by ${approved} device(s) · ${prettySize(file.size)}`);setStatus(`File shared successfully with ${approved} device(s).`);showToast('File shared successfully! 💜');}
+  else setStatus('No receiver accepted the file. Nothing was transferred.');
 }
+const pendingTransfers=new Map();
+
 function handleData(peerId,data) {
-  if(typeof data==="string") {
-    let msg; try { msg=JSON.parse(data); } catch { return; }
-    if(msg.type==="file-start") receiveState.set(msg.transferId,{...msg,chunks:[],received:0,peerId});
-    if(msg.type==="file-end") {
-      const state=receiveState.get(msg.transferId); if(!state) return;
-      const blob=new Blob(state.chunks,{type:state.mime});
-      const url=URL.createObjectURL(blob);
-      const a=document.createElement("a"); a.href=url; a.download=state.name.split("/").pop(); a.textContent=`Download ${state.name}`;
-      const row=document.createElement("div"); row.className="activity-item";
-      const left=document.createElement("span"); left.textContent=`Received ${state.relativePath || state.name}`;
-      const right=document.createElement("small"); right.append(a);
-      row.append(left,right); $("activityList").prepend(row);
-      $("transferCount").textContent=`${$("activityList").children.length} activity item(s)`;
-      const empty=$("activityList").querySelector(".activity-empty"); if(empty) empty.remove();
-      receiveState.delete(msg.transferId);
+  const entry=peers.get(peerId); if(!entry) return;
+  if(typeof data==='string'){
+    let msg;try{msg=JSON.parse(data);}catch{return;}
+    if(msg.type==='file-request'){
+      const size=prettySize(Number(msg.size)||0);
+      const accepted=window.confirm(`Incoming file request\n\n${msg.name}\n${size}\n\nAccept this file?`);
+      entry.channel.send(JSON.stringify({type:'file-response',transferId:msg.transferId,accepted}));
+      if(accepted) setStatus(`Accepted ${msg.name}. Receiving file…`); else setStatus(`Declined ${msg.name}.`);
+      return;
     }
-  } else {
-    for(const state of receiveState.values()) if(state.peerId===peerId) { state.chunks.push(data); state.received+=data.byteLength; break; }
+    if(msg.type==='file-response'){
+      const pending=pendingTransfers.get(msg.transferId);if(pending)pending.resolve(!!msg.accepted);return;
+    }
+    if(msg.type==='file-start') receiveState.set(msg.transferId,{...msg,chunks:[],received:0,peerId});
+    if(msg.type==='file-end'){
+      const state=receiveState.get(msg.transferId);if(!state)return;
+      const blob=new Blob(state.chunks,{type:state.mime});const url=URL.createObjectURL(blob);
+      const a=document.createElement('a');a.href=url;a.download=state.name.split('/').pop();a.textContent=`Download ${state.name}`;
+      const row=document.createElement('div');row.className='activity-item';const left=document.createElement('span');left.textContent=`Received ${state.relativePath||state.name}`;const right=document.createElement('small');right.append(a);row.append(left,right);$('activityList').prepend(row);
+      $('transferCount').textContent=`${$('activityList').children.length} activity item(s)`;const empty=$('activityList').querySelector('.activity-empty');if(empty)empty.remove();
+      receivedTotal++;$('receivedMetric').textContent=receivedTotal;receiveState.delete(msg.transferId);showToast('File received successfully! 💜');setStatus(`Received ${state.name}. Use the download link in Activity.`);
+    }
+  }else{
+    for(const state of receiveState.values())if(state.peerId===peerId){state.chunks.push(data);state.received+=data.byteLength;break;}
   }
 }
 
@@ -268,7 +279,7 @@ function classifyGesture(lm) {
 }
 async function startCamera() {
   try {
-    cameraStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"user",width:{ideal:640},height:{ideal:480}},audio:false});
+    cameraStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"user",width:{ideal:1280},height:{ideal:720}},audio:false});
     $("camera").srcObject=cameraStream; $("cameraPlaceholder").hidden=true;
     await $("camera").play();
     const vision=await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
@@ -307,14 +318,23 @@ function detectGesture() {
   if(video.currentTime===lastVideoTime) return;
   lastVideoTime=video.currentTime;
   const result=landmarker.detectForVideo(video,performance.now());
-  if(!gestureEnabled || !result.landmarks?.length) { if(gestureEnabled) $("gestureOverlay").textContent="Show your hand…"; return; }
+  if(!gestureEnabled || !result.landmarks?.length) { clearHandLandmarks(); if(gestureEnabled) $("gestureOverlay").textContent="Show your hand…"; return; }
   const lm=result.landmarks[0], gesture=classifyGesture(lm);
+  drawHandLandmarks(lm);
   $("gestureOverlay").textContent=`Detected: ${gesture}`;
   const cursor=$("virtualCursor");
   const px=Math.max(0,Math.min(100,(1-lm[8].x)*100)), py=Math.max(0,Math.min(100,lm[8].y*100));
   if(cursor){cursor.style.left=px+"%";cursor.style.top=py+"%";}
+  if(presentationGestureMode && currentPdf){
+    const x=lm[9].x;
+    if(presentationSwipeX===null)presentationSwipeX=x;
+    else if(Date.now()-presentationSwipeAt>900 && Math.abs(x-presentationSwipeX)>0.16){
+      const next=x<presentationSwipeX;renderPdfPage(next?Math.min(currentPdf.numPages,pdfPage+1):Math.max(1,pdfPage-1));
+      addActivity('Presentation swipe',next?'Next slide':'Previous slide');showToast(next?'➡️ Next slide!':'⬅️ Previous slide!');presentationSwipeAt=Date.now();presentationSwipeX=x;
+    }
+  }else presentationSwipeX=null;
   // V-sign is reserved for horizontal navigation only.
-  if(gesture === "victory") {
+  if(gesture === "victory" && !presentationGestureMode) {
     if(previousVSignX === null) {
       previousVSignX=lm[9].x; previousVSignY=lm[9].y;
     } else if(Date.now()-lastVSignActionAt>500) {
@@ -495,3 +515,31 @@ $("voiceBtn")?.addEventListener("click",()=>{
 });
 
 // Keep camera detection timer singular across camera start/stop cycles.
+
+// Workspace navigation, room-entry transition and friendly status feedback.
+function showToast(message){const old=document.querySelector('.toast-message');if(old)old.remove();const el=document.createElement('div');el.className='toast-message';el.textContent=message;document.body.append(el);setTimeout(()=>el.remove(),2800);}
+function enterWorkspace(){ $('entryScreen').hidden=true; $('appWorkspace').hidden=false; showSection('dashboardSection'); showToast('Thank you for joining Gesture HCI! 💜'); }
+function showSection(id){
+  const camera=$('cameraSection'), voice=$('voiceSection');
+  if(camera && camera.parentElement!==$('workspace-content')) $('workspace-content').append(camera);
+  if(voice && voice.parentElement!==$('workspace-content')) $('workspace-content').append(voice);
+  document.querySelectorAll('.workspace-content>.nav-section').forEach(el=>el.hidden=el.id!==id);
+  document.querySelectorAll('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.target===id));
+  // Media controls are presented alongside the PDF tools in the presentation area.
+  if(id==='presentationSection') $('presentationSection').hidden=false;
+}
+document.querySelectorAll('.nav-item').forEach(btn=>btn.addEventListener('click',()=>showSection(btn.dataset.target)));
+$('entryJoinBtn')?.addEventListener('click',()=>{const code=$('entryRoomCode').value.trim().toUpperCase();if(!code){$('entryHint').textContent='Please enter a room code first.';return;} $('roomCode').value=code;$('joinBtn').click();});
+$('entryCreateBtn')?.addEventListener('click',()=>{$('createRoomBtn').click();$('entryRoomCode').value=$('roomCode').value;});
+$('entryRoomCode')?.addEventListener('keydown',e=>{if(e.key==='Enter')$('entryJoinBtn').click();});
+$('leaveSessionBtn')?.addEventListener('click',()=>{$('leaveBtn').click();$('appWorkspace').hidden=true;$('entryScreen').hidden=false;showToast('Thank you for using Gesture HCI! See you again! 👋');});
+// When the server confirms the room join, reveal the workspace.
+const priorRoomJoined=socket.listeners('room-joined')[0];
+if(priorRoomJoined){socket.off('room-joined',priorRoomJoined);socket.on('room-joined',async data=>{await priorRoomJoined(data);enterWorkspace();});}
+
+let presentationGestureMode=false;let presentationSwipeX=null;let presentationSwipeAt=0;
+$('presentationModeBtn')?.addEventListener('click',()=>{presentationGestureMode=!presentationGestureMode;$('presentationModeBtn').textContent=presentationGestureMode?'Disable presentation gestures':'Enable presentation gestures';$('presentationModeStatus').textContent=presentationGestureMode?'On — move right/left':'Off';showToast(presentationGestureMode?'Presentation gesture mode enabled':'Presentation gesture mode disabled');});
+
+const handConnections=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+function clearHandLandmarks(){const c=$('handCanvas');if(!c)return;const x=c.getContext('2d');x.clearRect(0,0,c.width,c.height);}
+function drawHandLandmarks(points){const c=$('handCanvas'),v=$('camera');if(!c||!v.videoWidth)return;const w=c.clientWidth,h=c.clientHeight;if(c.width!==w*devicePixelRatio||c.height!==h*devicePixelRatio){c.width=w*devicePixelRatio;c.height=h*devicePixelRatio;}const ctx=c.getContext('2d');ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);ctx.clearRect(0,0,w,h);const sx=w,sy=h;ctx.lineWidth=3;ctx.lineCap='round';ctx.strokeStyle='#5ce8f2';for(const [a,b] of handConnections){ctx.beginPath();ctx.moveTo((1-points[a].x)*sx,points[a].y*sy);ctx.lineTo((1-points[b].x)*sx,points[b].y*sy);ctx.stroke();}points.forEach((p,i)=>{ctx.beginPath();ctx.arc((1-p.x)*sx,p.y*sy,i===0?4:3.5,0,Math.PI*2);ctx.fillStyle=i===4?'#ff75cf':i===8?'#a996ff':'#8af7de';ctx.fill();ctx.strokeStyle='#10162a';ctx.lineWidth=1;ctx.stroke();});}
