@@ -56,3 +56,48 @@ body:has(#gestureBadge.live) .virtual-cursor{display:block}
   .activity-panel .dashboard-metrics>div{min-width:70px;padding:7px}
   .activity-panel .dashboard-metrics b{font-size:1.1rem}
 }
+
+
+/* Main horizontal dashboard: keep room, transfer, file selection and camera in view. */
+.main-dashboard{
+  position:sticky;
+  top:76px;
+  z-index:35;
+  height:calc(100vh - 88px);
+  min-height:560px;
+  display:grid;
+  grid-template-rows:auto minmax(0,1fr);
+  gap:12px;
+  overflow-y:auto;
+  overscroll-behavior:contain;
+  padding:0 2px 8px;
+  scrollbar-width:thin;
+}
+.dashboard-top{
+  display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+  gap:12px;
+  align-items:stretch;
+}
+.dashboard-top>.connection,.dashboard-top>.activity-panel{margin:0;min-width:0}
+.dashboard-top .panel{padding:14px 16px}
+.dashboard-top .section-heading{margin-bottom:10px}
+.dashboard-top .connection-foot{margin-top:8px}
+.dashboard-top .room-tools{margin-top:8px}
+.dashboard-top .activity-panel{position:static;max-height:none;overflow:visible}
+.dashboard-top .activity-panel .activity-list{max-height:46px;overflow:auto}
+.main-dashboard>.workspace{min-height:0;grid-template-columns:minmax(0,1.08fr) minmax(0,.92fr);gap:12px}
+.main-dashboard>.workspace>.panel{min-height:0;overflow:auto;padding:16px}
+.main-dashboard .file-list{height:auto;min-height:130px;max-height:25vh}
+.main-dashboard .camera-box{height:clamp(145px,22vh,220px)}
+.main-dashboard .gesture-guide{gap:6px;margin-top:9px}
+.main-dashboard .gesture-guide>div{padding:6px}
+.hero{padding-top:30px}
+@media(max-width:800px){
+  .main-dashboard{position:relative;top:auto;height:auto;min-height:0;overflow:visible}
+  .dashboard-top{grid-template-columns:1fr}
+  .main-dashboard>.workspace{grid-template-columns:1fr}
+  .main-dashboard>.workspace>.panel{overflow:visible}
+  .main-dashboard .file-list{height:220px;max-height:none}
+  .main-dashboard .camera-box{height:220px}
+}

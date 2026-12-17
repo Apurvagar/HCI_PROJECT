@@ -15,18 +15,8 @@
   <span class="secure-note">Private, peer-to-peer transfers</span>
 </header>
 <main class="wrap">
-  <section class="panel activity-panel">
-    <div class="section-heading"><div><span class="step">04</span><h2>Transfer activity</h2></div><span id="transferCount" class="muted">No transfers yet</span></div>
-    <div class="dashboard-metrics"><div><b id="sentMetric">0</b><small>Sent</small></div><div><b id="receivedMetric">0</b><small>Received</small></div><div><b id="gestureMetric">0</b><small>Gesture actions</small></div><div><b id="voiceMetric">0</b><small>Voice commands</small></div></div>
-    <div id="activityList" class="activity-list"><div class="activity-empty">Your sent and received files will appear here.</div></div>
-  </section>
-
-  <section class="hero">
-    <div class="eyebrow">HAND GESTURE FILE SHARING</div>
-    <h1>Move files with<br><span>just a gesture.</span></h1>
-    <p>Connect devices, share files and folders, control presentations, media and scrolling with hand gestures or voice commands.</p>
-  </section>
-
+  <div class="main-dashboard">
+    <div class="dashboard-top">
   <section class="panel connection">
     <div class="section-heading"><div><span class="step">01</span><h2>Connect devices</h2></div><span id="connectionBadge" class="badge">Not connected</span></div>
     <div class="connect-row">
@@ -44,7 +34,12 @@
     </div>
     <div id="peerList" class="peer-list"></div>
   </section>
-
+  <section class="panel activity-panel">
+    <div class="section-heading"><div><span class="step">04</span><h2>Transfer activity</h2></div><span id="transferCount" class="muted">No transfers yet</span></div>
+    <div class="dashboard-metrics"><div><b id="sentMetric">0</b><small>Sent</small></div><div><b id="receivedMetric">0</b><small>Received</small></div><div><b id="gestureMetric">0</b><small>Gesture actions</small></div><div><b id="voiceMetric">0</b><small>Voice commands</small></div></div>
+    <div id="activityList" class="activity-list"><div class="activity-empty">Your sent and received files will appear here.</div></div>
+  </section>
+    </div>
   <div class="workspace">
     <section class="panel files-panel">
       <div class="section-heading"><div><span class="step">02</span><h2>File explorer</h2></div><span id="fileCount" class="muted">0 files</span></div>
@@ -85,6 +80,13 @@
       </div>
     </section>
   </div>
+  </div>
+
+  <section class="hero">
+    <div class="eyebrow">HAND GESTURE FILE SHARING</div>
+    <h1>Move files with<br><span>just a gesture.</span></h1>
+    <p>Connect devices, share files and folders, control presentations, media and scrolling with hand gestures or voice commands.</p>
+  </section>
 
   <div class="feature-grid">
     <section class="panel">

@@ -254,9 +254,13 @@ function classifyGesture(lm) {
   if(pinch) return "pinch";
   if(count===4 && thumbSpan>0.10) return "open";
   if(count===1 && up[0]) return "point";
-  // Four fingers curled + thumb clearly extended vertically.
-  if(count===0 && thumbSpan>0.10 && thumbDy < -0.075) return "thumbsUp";
-  if(count===0 && thumbSpan>0.10 && thumbDy > 0.075) return "thumbsDown";
+  // Detect vertical thumb direction before finger-count gestures.
+  // Finger-count heuristics can misread a tilted fist as "three".
+  const thumbDx=lm[4].x-lm[2].x;
+  const thumbVertical=Math.abs(thumbDy) > Math.abs(thumbDx)*0.85;
+  const curledOrAmbiguous=count<=3;
+  if(curledOrAmbiguous && thumbSpan>0.085 && thumbVertical && thumbDy < -0.045) return "thumbsUp";
+  if(curledOrAmbiguous && thumbSpan>0.085 && thumbVertical && thumbDy > 0.045) return "thumbsDown";
   if(count===0) return "fist";
   if(count===2 && up[0] && up[1]) return "victory";
   if(count===3 && up[0] && up[1] && up[2]) return "three";
