@@ -247,13 +247,16 @@ function fingersUp(lm) {
   return tips.map((tip,i)=>lm[tip].y < lm[pips[i]].y);
 }
 function classifyGesture(lm) {
-  const up=fingersUp(lm), thumbExtended=Math.abs(lm[4].x-lm[2].x)>0.10;
-  const count=up.filter(Boolean).length;
+  const up=fingersUp(lm), count=up.filter(Boolean).length;
+  const thumbSpan=Math.hypot(lm[4].x-lm[2].x,lm[4].y-lm[2].y);
+  const thumbDy=lm[4].y-lm[2].y; // MediaPipe image coordinates: smaller y is higher on screen.
   const pinch=Math.hypot(lm[4].x-lm[8].x,lm[4].y-lm[8].y)<0.055;
   if(pinch) return "pinch";
-  if(count===4 && thumbExtended) return "open";
+  if(count===4 && thumbSpan>0.10) return "open";
   if(count===1 && up[0]) return "point";
-  if(count===0 && thumbExtended) return "thumbs";
+  // Four fingers curled + thumb clearly extended vertically.
+  if(count===0 && thumbSpan>0.10 && thumbDy < -0.075) return "thumbsUp";
+  if(count===0 && thumbSpan>0.10 && thumbDy > 0.075) return "thumbsDown";
   if(count===0) return "fist";
   if(count===2 && up[0] && up[1]) return "victory";
   if(count===3 && up[0] && up[1] && up[2]) return "three";
@@ -270,7 +273,7 @@ async function startCamera() {
       runningMode:"VIDEO",numHands:1
     });
     $("cameraBtn").textContent="Stop camera"; $("gestureBtn").disabled=false;
-    $("gestureStatus").textContent="Camera ready. Enable gestures. Use a V-sign (index + middle fingers) and move up/down to scroll or left/right to navigate.";
+    $("gestureStatus").textContent="Camera ready. Enable gestures. Thumbs up scrolls up, thumbs down scrolls down, and a horizontal V-sign navigates.";
     if(detectionTimer)clearInterval(detectionTimer); detectionTimer=setInterval(detectGesture,100);
   } catch(e) {
     console.error(e); $("gestureStatus").textContent="Camera or hand-tracking could not start. Check camera permission and reload.";
@@ -290,7 +293,7 @@ $("gestureBtn").addEventListener("click",()=>{
   $("gestureBtn").textContent=gestureEnabled?"Disable gestures":"Enable gestures";
   $("gestureBadge").textContent=gestureEnabled?"On":"Off";
   $("gestureBadge").classList.toggle("live",gestureEnabled);
-  $("gestureStatus").textContent=gestureEnabled?"Show a V-sign (index + middle fingers). Move it up/down to scroll, or left/right to navigate. Pointing only controls the cursor.":"Gesture control paused.";
+  $("gestureStatus").textContent=gestureEnabled?"Thumbs up: scroll up. Thumbs down: scroll down. Move a V-sign left/right to navigate. Point with your index finger to control the cursor.":"Gesture control paused.";
 });
 let lastVideoTime=-1;
 let previousFingerX=null, previousFingerY=null, previousVSignX=null, previousVSignY=null, lastVSignActionAt=0, lastPinch=false, lastTriggeredGesture="";
@@ -306,21 +309,14 @@ function detectGesture() {
   const cursor=$("virtualCursor");
   const px=Math.max(0,Math.min(100,(1-lm[8].x)*100)), py=Math.max(0,Math.min(100,lm[8].y*100));
   if(cursor){cursor.style.left=px+"%";cursor.style.top=py+"%";}
-  // V-sign (index + middle fingers) is the only gesture for page movement.
-  // Vertical V-sign movement scrolls; horizontal V-sign movement navigates files/PDF pages.
+  // V-sign is reserved for horizontal navigation only.
   if(gesture === "victory") {
     if(previousVSignX === null) {
       previousVSignX=lm[9].x; previousVSignY=lm[9].y;
     } else if(Date.now()-lastVSignActionAt>500) {
       const dx=previousVSignX-lm[9].x; // camera preview is mirrored
       const dy=lm[9].y-previousVSignY;
-      if(Math.abs(dy)>0.055 && Math.abs(dy)>Math.abs(dx)*1.2) {
-        const direction=dy>0?"Down":"Up";
-        window.scrollBy({top:dy>0?460:-460,behavior:"smooth"});
-        addActivity("Gesture scroll",direction);
-        $("gestureStatus").textContent=`V-sign scroll ${direction.toLowerCase()}.`;
-        lastVSignActionAt=Date.now(); previousVSignX=lm[9].x; previousVSignY=lm[9].y;
-      } else if(Math.abs(dx)>0.12 && Math.abs(dx)>Math.abs(dy)*1.2) {
+      if(Math.abs(dx)>0.12 && Math.abs(dx)>Math.abs(dy)*1.2) {
         const direction=dx>0?"Right":"Left";
         if(currentPdf) renderPdfPage(direction==="Right"?Math.min(currentPdf.numPages,pdfPage+1):Math.max(1,pdfPage-1));
         else if(files.length) selectFile(Math.max(0,Math.min(files.length-1,selectedIndex+(direction==="Right"?1:-1))));
@@ -351,14 +347,16 @@ function detectGesture() {
     const target=el?.closest("button");
     if(target&&!target.disabled)target.click();else if(files.length)selectFile(Math.min(files.length-1,Math.max(0,Math.floor(lm[8].y*files.length))));
     addActivity("Gesture click","Pinch interaction");lastActionAt=Date.now();
-  } else if(gesture==="thumbs" && selectedIndex>=0) {
-    $("gestureStatus").textContent=`Selected ${files[selectedIndex].name}. Close your fist to send.`;addActivity("Gesture selection",files[selectedIndex].name);lastActionAt=Date.now();
+  } else if(gesture==="thumbsUp") {
+    window.scrollBy({top:-Math.max(360,Math.round(window.innerHeight*0.65)),behavior:"smooth"});
+    $("gestureStatus").textContent="Thumbs up: scrolling up.";
+    addActivity("Gesture scroll","Up");lastActionAt=Date.now();
+  } else if(gesture==="thumbsDown") {
+    window.scrollBy({top:Math.max(360,Math.round(window.innerHeight*0.65)),behavior:"smooth"});
+    $("gestureStatus").textContent="Thumbs down: scrolling down.";
+    addActivity("Gesture scroll","Down");lastActionAt=Date.now();
   } else if(gesture==="fist" && selectedIndex>=0) {if(folderLoaded)sendFolderArchive();else sendSelected();lastActionAt=Date.now();}
-  else if(gesture==="victory") {
-    if(currentPdf){renderPdfPage(Math.min(currentPdf.numPages,pdfPage+1));addActivity("Gesture slide","Next slide");}
-    else{selectedIndex=-1;renderFiles();$("gestureStatus").textContent="Selection cleared.";}
-    lastActionAt=Date.now();
-  } else if(gesture==="three" && currentPdf) {renderPdfPage(Math.max(1,pdfPage-1));addActivity("Gesture slide","Previous slide");lastActionAt=Date.now();}
+  else if(gesture==="three" && currentPdf) {renderPdfPage(Math.max(1,pdfPage-1));addActivity("Gesture slide","Previous slide");lastActionAt=Date.now();}
   lastPinch=gesture==="pinch";
   lastTriggeredGesture=gesture;
 }

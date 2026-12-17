@@ -35,3 +35,24 @@ body:has(#gestureBadge.live) .virtual-cursor{display:block}
 .activity-panel .activity-item{min-width:220px;padding:8px 10px}
 .activity-panel .activity-empty{padding:5px 0}
 @media(max-width:600px){.activity-panel{top:68px;padding:11px}.activity-panel .dashboard-metrics>div{min-width:60px;padding:7px}.activity-panel .activity-item{min-width:190px}}
+
+
+/* Keep the transfer dashboard in view while the page scrolls. */
+.activity-panel{
+  position:sticky;
+  top:68px;
+  z-index:40;
+  max-height:min(260px,42vh);
+  overflow:hidden;
+  background:linear-gradient(145deg,rgba(26,41,64,.98),rgba(23,35,55,.98));
+  backdrop-filter:blur(12px);
+}
+.activity-panel .section-heading{margin-bottom:10px}
+.activity-panel .dashboard-metrics{margin-top:8px}
+.activity-panel .dashboard-metrics>div{padding:8px 12px}
+.activity-panel .activity-list{max-height:72px;overflow-y:auto;padding-right:4px}
+@media(max-width:800px){
+  .activity-panel{top:68px;max-height:34vh}
+  .activity-panel .dashboard-metrics>div{min-width:70px;padding:7px}
+  .activity-panel .dashboard-metrics b{font-size:1.1rem}
+}
