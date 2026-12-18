@@ -2,7 +2,6 @@
    so a failure in one feature can never break navigation or the rest of the app. */
 "use strict";
 const $ = id => document.getElementById(id);
-const getCameraVideo = () => document.getElementById("cameraVideo");
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const on = (id, ev, fn) => { const el = $(id); if (el) el.addEventListener(ev, fn); };
@@ -373,39 +372,65 @@ function classify(lm) {
   if (n === 2 && up[0] && up[1]) return "victory";
   return "none";
 }
+function cameraErrorMessage(e) {
+  if (!window.isSecureContext) return "The camera needs HTTPS or localhost. Open this app at https://… or http://localhost:3000.";
+  if (!navigator.mediaDevices?.getUserMedia) return "This browser does not support camera access.";
+  switch (e?.name) {
+    case "NotAllowedError": case "SecurityError": return "Camera permission was blocked. Click the lock icon in the address bar, allow the camera, then press Start camera again.";
+    case "NotFoundError": case "OverconstrainedError": return "No camera was found. Connect a webcam and try again.";
+    case "NotReadableError": case "AbortError": return "The camera is in use by another app or tab. Close it and try again.";
+    default: return "The camera could not start: " + (e?.message || e?.name || "unknown error");
+  }
+}
+async function openCameraStream() {
+  if (!navigator.mediaDevices?.getUserMedia) throw new DOMException("getUserMedia unavailable", "NotSupportedError");
+  const tries = [
+    { video: { facingMode: "user", width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false },
+    { video: { facingMode: "user" }, audio: false },
+    { video: true, audio: false }
+  ];
+  let last;
+  for (const c of tries) {
+    try { return await navigator.mediaDevices.getUserMedia(c); }
+    catch (e) { last = e; if (["NotAllowedError", "SecurityError", "NotReadableError"].includes(e.name)) throw e; }
+  }
+  throw last;
+}
+let cameraStarting = false;
 async function startCamera() {
+  if (cameraStarting || cameraStream) return;
+  cameraStarting = true;
+  const status = $("gestureStatus");
   try {
-    $("gestureStatus").textContent = "Starting camera…";
-    if (!navigator.mediaDevices?.getUserMedia) {
-      throw new Error("Camera access is unavailable. Open Gesture HCI using HTTPS (or localhost) in a supported browser.");
-    }
-    cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
-    const cameraVideo = getCameraVideo();
-    if (!(cameraVideo instanceof HTMLVideoElement)) {
-      throw new Error("Camera preview video element was not found. Please refresh the page and redeploy the latest project files.");
-    }
-    cameraVideo.muted = true;
-    cameraVideo.playsInline = true;
-    cameraVideo.srcObject = cameraStream;
-    $("cameraPlaceholder").hidden = true;
-    await cameraVideo.play();
+    status.textContent = "Starting camera…";
+    cameraStream = await openCameraStream();
+    const v = $("cameraVideo"); v.srcObject = cameraStream; $("cameraPlaceholder").hidden = true;
+    try { await v.play(); } catch (e) { if (e.name !== "AbortError") throw e; }
     $("camIndicator").hidden = false; $("cameraBtn").textContent = "Stop camera";
-    $("gestureStatus").textContent = "Loading hand tracking model (first time needs internet)…";
+  } catch (e) {
+    console.error(e); stopCamera();
+    status.textContent = cameraErrorMessage(e); showToast("Could not start camera");
+    cameraStarting = false; return;
+  }
+  /* The camera is now live. Hand tracking loads separately, so a model/network problem never turns the camera off. */
+  try {
+    status.textContent = "Camera on. Loading hand tracking model (first time needs internet)…";
     const vision = await import("/vendor/mediapipe/vision_bundle.mjs");
     const fileset = await vision.FilesetResolver.forVisionTasks("/vendor/mediapipe/wasm");
     const make = delegate => vision.HandLandmarker.createFromOptions(fileset, {
       baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task", delegate },
       runningMode: "VIDEO", numHands: 1, minHandDetectionConfidence: .4, minHandPresenceConfidence: .4, minTrackingConfidence: .4 });
-    try { landmarker = await make("GPU"); } catch { landmarker = await make("CPU"); }
-    if (!cameraStream) { landmarker.close?.(); landmarker = null; return; }
+    let lm; try { lm = await make("GPU"); } catch { lm = await make("CPU"); }
+    if (!cameraStream) { lm.close?.(); return; }   // camera was stopped while the model was loading
+    landmarker = lm;
     $("gestureBtn").disabled = false; $("distanceMeter").hidden = false;
-    $("gestureStatus").textContent = "Camera ready. Press “Enable gestures” (or start presenting).";
+    status.textContent = "Camera ready. Press “Enable gestures” (or start presenting).";
     clearInterval(detectTimer); detectTimer = setInterval(safe(detectGesture), 66);
   } catch (e) {
-    console.error(e); stopCamera();
-    $("gestureStatus").textContent = `Camera could not start: ${e?.message || "unknown error"}. Allow camera access; HTTPS or localhost is required. Check your internet for the hand-tracking model.`;
-    showToast("Could not start camera");
-  }
+    console.error(e);
+    status.textContent = "Camera is on, but hand tracking could not load (check your internet connection for the one-time model download). Gestures are unavailable until it loads — press Stop camera, then Start camera to retry.";
+    showToast("Hand tracking model failed to load");
+  } finally { cameraStarting = false; }
 }
 function stopCamera() {
   cameraStream?.getTracks().forEach(t => t.stop()); cameraStream = null;
@@ -456,7 +481,7 @@ function drawHand(pts) {
 let cand = "", candN = 0, stable = "", stableSince = 0, firedHold = false, lastScroll = 0, lastClick = 0, lastSwipe = 0, trail = [], cursorPos = { x: .5, y: .5 };
 function detectGesture() {
   if (!landmarker || !cameraStream) return;
-  const v = getCameraVideo(); if (!(v instanceof HTMLVideoElement) || !v.videoWidth || v.currentTime === lastVideoTime) return; lastVideoTime = v.currentTime;
+  const v = $("cameraVideo"); if (!v.videoWidth || v.currentTime === lastVideoTime) return; lastVideoTime = v.currentTime;
   let src = v, crop = { x0: 0, y0: 0, cw: 1, ch: 1 };
   if (boost > 1) {                                   // digital zoom: crop around the hand so far-away hands look bigger
     const vw = v.videoWidth, vh = v.videoHeight, cw = vw / boost, ch = vh / boost;
