@@ -72,3 +72,7 @@
 - Fixed: camera never started. `index.html` had two elements with `id="camera"` (the Camera section and the `<video>`), so the script grabbed the section instead of the video and `play()` threw. The video is now `id="cameraVideo"`.
 - Camera now starts independently of hand-tracking model loading: if the model download fails, the camera preview stays on and a clear message is shown instead of silently switching the camera off.
 - Added specific camera error messages (permission blocked, no camera, camera busy, not HTTPS) and fallback video constraints for webcams that reject 1920×1080.
+
+## 4.0.2 — Transfer activity visible where you are
+- Fixed: sent/received files appeared to produce no update because the Activity list only lived on the Dashboard tab. The list (and Download link for received files) now also appears under Files.
+- A pink dot appears on the Dashboard/Files tabs when a transfer completes while you are on another section; the "received" toast stays longer.
