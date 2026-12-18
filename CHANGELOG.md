@@ -67,3 +67,8 @@
 - Added: Help with full step-by-step guide; Settings; presentation-only start (no room needed); full-screen slides; laser pointer; palm-swipe slide control; Distance boost and hand-size meter; size-relative gesture thresholds.
 - Security: self-hosted libraries + strict CSP, same-origin sockets, rate limits, room lock/limit, random codes, in-page approval, enforced approval, SHA-256 integrity, connection security code, camera indicator, auto-stop on hidden tab, wipe on leave.
 - Removed: voice "join room" command (unsafe) and conflicting duplicate gestures.
+
+## 4.0.1 — Camera start fix
+- Fixed: camera never started. `index.html` had two elements with `id="camera"` (the Camera section and the `<video>`), so the script grabbed the section instead of the video and `play()` threw. The video is now `id="cameraVideo"`.
+- Camera now starts independently of hand-tracking model loading: if the model download fails, the camera preview stays on and a clear message is shown instead of silently switching the camera off.
+- Added specific camera error messages (permission blocked, no camera, camera busy, not HTTPS) and fallback video constraints for webcams that reject 1920×1080.
