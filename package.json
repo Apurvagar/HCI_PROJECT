@@ -1,6 +1,6 @@
 {
   "name": "gesture-hci",
-  "version": "3.0.0",
+  "version": "4.0.0",
   "private": true,
   "description": "Gesture-controlled human-computer interaction and peer-to-peer file sharing",
   "main": "server.js",
@@ -8,9 +8,12 @@
     "start": "node server.js"
   },
   "dependencies": {
-    "express": "^4.21.2",
-    "socket.io": "^4.8.1",
-    "qrcode": "^1.5.4"
+    "@mediapipe/tasks-vision": "^0.10.14",
+    "express": "^4.22.3",
+    "jszip": "^3.10.1",
+    "pdfjs-dist": "^4.4.168",
+    "qrcode": "^1.5.4",
+    "socket.io": "^4.8.4"
   },
   "engines": {
     "node": ">=18"

@@ -61,3 +61,9 @@
 - Added receiver approval before file contents are transmitted. The receiver can accept or decline an incoming file request.
 - Added friendly success notifications and a Help section with usage and troubleshooting steps.
 - Added privacy/security information that describes the current WebRTC transfer and signalling design without promising identity verification or guaranteed security.
+
+## 4.0.0 — Working navigation, distance presentation mode, security hardening
+- Fixed: sidebar/Help did nothing (script crashed on a missing element and nested HTML broke the views). Rebuilt index.html, styles.css, app.js with one view per sidebar item.
+- Added: Help with full step-by-step guide; Settings; presentation-only start (no room needed); full-screen slides; laser pointer; palm-swipe slide control; Distance boost and hand-size meter; size-relative gesture thresholds.
+- Security: self-hosted libraries + strict CSP, same-origin sockets, rate limits, room lock/limit, random codes, in-page approval, enforced approval, SHA-256 integrity, connection security code, camera indicator, auto-stop on hidden tab, wipe on leave.
+- Removed: voice "join room" command (unsafe) and conflicting duplicate gestures.
