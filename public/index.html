@@ -1,143 +1,286 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#101827">
-  <title>Gesture HCI — Smart Interaction & File Sharing</title>
-  <link rel="stylesheet" href="/styles.css">
-  <script src="/socket.io/socket.io.js"></script>
-  <script type="module" src="/app.js"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b1020">
+<title>Gesture HCI — Gesture Presentations & Private File Sharing</title>
+<link rel="stylesheet" href="/styles.css">
+<script src="/socket.io/socket.io.js" defer></script>
+<script src="/app.js" defer></script>
 </head>
 <body>
 <header class="topbar">
-  <a class="brand" href="#"><span class="brand-mark">G</span><span>Gesture HCI <small>Smart Interaction</small></span></a>
-  <span class="secure-note">Private, peer-to-peer transfers</span>
+  <a class="brand" href="#dashboard"><span class="brand-mark">G</span><span>Gesture HCI <small>Smart Interaction</small></span></a>
+  <div class="top-right">
+    <span id="camIndicator" class="cam-indicator" hidden title="Camera is on. Video stays on this device.">● Camera on</span>
+    <span id="roomChip" class="room-chip" hidden></span>
+    <button id="topHelpBtn" class="icon-btn" aria-label="Open help" title="Help">?</button>
+  </div>
 </header>
-<main class="wrap">
-  <section id="entryScreen" class="entry-screen"><div class="entry-brand">GESTURE HCI</div><h1>Connect your devices</h1><p>Enter a room code or create a secure session to continue.</p><div class="entry-actions"><input id="entryRoomCode" maxlength="20" placeholder="Enter room code" autocomplete="off"><button id="entryJoinBtn" class="primary">Join room</button><button id="entryCreateBtn" class="secondary">Create room</button></div><small id="entryHint">Your devices connect directly when network conditions allow.</small></section>
 
-  <section class="hero">
-    <div class="eyebrow">HAND GESTURE FILE SHARING</div>
-    <h1>Move files with<br><span>just a gesture.</span></h1>
-    <p>Connect devices, share files and folders, control presentations, media and scrolling with hand gestures or voice commands.</p>
-  </section>
-
-  <div id="appWorkspace" class="app-shell" hidden>
-    <nav class="side-nav" aria-label="Workspace sections">
-      <button class="nav-item active" data-target="dashboardSection">▦<span>Dashboard</span></button>
-      <button class="nav-item" data-target="filesSection">▤<span>Files</span></button>
-      <button class="nav-item" data-target="cameraSection">◎<span>Camera & Gestures</span></button>
-      <button class="nav-item" data-target="presentationSection">▣<span>Presentation</span></button>
-      <button class="nav-item" data-target="voiceSection">◖<span>Voice Control</span></button>
-      <button class="nav-item" data-target="settingsSection">⚙<span>Settings</span></button>
-      <button class="nav-item" data-target="securitySection">⬡<span>Privacy & Security</span></button>
-      <button class="nav-item help-nav" data-target="helpSection">?<span>Help</span></button>
-    </nav>
-    <div class="workspace-content">
-  <div id="dashboardSection" class="nav-section">
-    <div class="dashboard-top">
-  <section class="panel connection">
-    <div class="section-heading"><div><span class="step">01</span><h2>Connect devices</h2></div><span id="connectionBadge" class="badge">Not connected</span></div>
-    <div class="connect-row">
-      <label class="field grow">Room code<input id="roomCode" maxlength="20" placeholder="e.g. AIR7392" autocomplete="off"></label>
-      <button id="joinBtn" class="primary">Join room</button>
-      <button id="leaveBtn" class="secondary" disabled>Leave</button>
-    </div>
-    <div class="connection-foot"><span id="statusText">Enter the same room code on each device.</span><span><b id="peerCount">0</b> other device(s)</span></div>
-    <div class="room-tools">
-      <button id="createRoomBtn" class="secondary">Generate room code</button>
-      <button id="showQrBtn" class="secondary">Show join QR</button>
-      <button id="scanQrBtn" class="secondary">Scan QR</button>
-      <video id="qrCamera" playsinline muted hidden></video>
-      <div id="qrBox" class="qr-box" hidden></div>
-    </div>
-    <div id="peerList" class="peer-list"></div>
-  </section>
-  <section class="panel activity-panel">
-    <div class="section-heading"><div><span class="step">04</span><h2>Transfer activity</h2></div><span id="transferCount" class="muted">No transfers yet</span></div>
-    <div class="dashboard-metrics"><div><b id="sentMetric">0</b><small>Sent</small></div><div><b id="receivedMetric">0</b><small>Received</small></div><div><b id="gestureMetric">0</b><small>Gesture actions</small></div><div><b id="voiceMetric">0</b><small>Voice commands</small></div></div>
-    <div id="activityList" class="activity-list"><div class="activity-empty">Your sent and received files will appear here.</div></div>
-  </section>
-    </div>
-  <div id="filesSection" class="nav-section" hidden>
-  <div class="workspace">
-    <section class="panel files-panel">
-      <div class="section-heading"><div><span class="step">02</span><h2>File explorer</h2></div><span id="fileCount" class="muted">0 files</span></div>
-      <div class="file-actions">
-        <button id="folderBtn" class="primary">Choose folder</button>
-        <button id="filesBtn" class="secondary">Choose files</button>
-        <input id="folderInput" type="file" webkitdirectory multiple hidden>
-        <input id="fileInput" type="file" multiple hidden>
-        <input id="searchInput" class="search" type="search" placeholder="Search files…">
-      </div>
-      <p class="hint" id="folderHint">Choose a folder or files. This browser can only access files and folders that you explicitly select.</p>
-      <div id="fileList" class="file-list empty">
-        <div class="empty-state"><span class="empty-icon">▤</span><b>Your files will appear here</b><span>Choose a folder or select files to get started.</span></div>
-      </div>
-      <div class="selected-bar"><div><small>SELECTED FILE</small><b id="selectedName">No file selected</b></div><button id="sendBtn" class="primary" disabled>Send selected ↗</button><button id="sendFolderBtn" class="secondary" disabled>Send folder as ZIP</button></div>
-    </section>
-
-    <section id="cameraSection" class="panel gesture-panel nav-section" hidden>
-      <div class="section-heading"><div><span class="step">03</span><h2>Gesture control</h2></div><span id="gestureBadge" class="badge">Off</span></div>
-      <div class="camera-box">
-        <video id="camera" autoplay playsinline muted></video>
-        <canvas id="handCanvas" class="hand-canvas"></canvas>
-        <div id="cameraPlaceholder" class="camera-placeholder"><span>◎</span><b>Camera is off</b><small>Start camera to use hand gestures.</small></div>
-        <div id="gestureOverlay" class="camera-overlay">Waiting for hand…</div>
-      </div>
-      <div class="camera-actions"><button id="cameraBtn" class="primary">Start camera</button><button id="gestureBtn" class="secondary" disabled>Enable gestures</button></div>
-      <p class="hint" id="gestureStatus">Camera permission is requested only when you press Start camera.</p>
-      <div class="gesture-guide">
-        <div><span>👍</span><b>Thumbs up</b><small>Scroll the page upward</small></div>
-        <div><span>👎</span><b>Thumbs down</b><small>Scroll the page downward</small></div>
-        <div><span>✌️</span><b>V-sign (two fingers)</b><small>Move left/right to navigate files or PDF pages</small></div>
-        <div><span>☝️</span><b>Index finger</b><small>Move the virtual cursor only</small></div>
-        <div><span>🤏</span><b>Pinch</b><small>Click / select</small></div>
-        <div><span>👍</span><b>Thumbs up</b><small>Confirm selection</small></div>
-        <div><span>✊</span><b>Fist</b><small>Send selected file</small></div>
-        <div><span>✌️</span><b>Victory</b><small>Next slide</small></div>
-        <div><span>🤟</span><b>Three fingers</b><small>Previous slide</small></div>
-        <div><span>☝️</span><b>Index pointing</b><small>Move the virtual cursor; pinch to click</small></div>
-      </div>
-    </section>
+<!-- Entry screen -->
+<main id="entryScreen" class="entry-screen">
+  <div class="entry-brand">GESTURE HCI</div>
+  <h1>Present and share — hands free</h1>
+  <p>Control slides from a distance with hand gestures, or connect two devices for private file transfer.</p>
+  <div class="entry-actions">
+    <input id="entryRoomCode" maxlength="20" placeholder="Enter room code" autocomplete="off" aria-label="Room code">
+    <button id="entryJoinBtn" class="primary">Join room</button>
+    <button id="entryCreateBtn" class="secondary">Create private room</button>
   </div>
-  </div>
-  </div>
-
-
-  <div id="presentationSection" class="feature-grid nav-section" hidden>
-    <section class="panel">
-      <div class="section-heading"><div><span class="step">05</span><h2>Presentation controls</h2></div><span class="muted">PDF viewer</span></div>
-      <div class="file-actions"><input id="pdfInput" type="file" accept="application/pdf" hidden><button id="openPdfBtn" class="primary">Open PDF</button><button id="prevSlideBtn" class="secondary" disabled>Previous</button><button id="nextSlideBtn" class="secondary" disabled>Next</button><span id="slideCount" class="muted">No presentation</span></div>
-      <canvas id="pdfCanvas" class="pdf-canvas"></canvas>
-      <p class="hint">Victory sign: next slide · Three fingers: previous slide · Arrow keys also work.</p>
-    </section>
-    <section id="mediaSection" class="panel">
-      <div class="section-heading"><div><span class="step">06</span><h2>Media controls</h2></div><span class="muted">In-app media</span></div>
-      <input id="mediaInput" type="file" accept="audio/*,video/*" hidden>
-      <button id="openMediaBtn" class="primary">Open audio / video</button>
-      <video id="mediaPlayer" controls playsinline class="media-player"></video>
-      <div class="file-actions"><button id="mediaPlayBtn" class="secondary">Play / pause</button><button id="volumeDownBtn" class="secondary">Volume −</button><button id="volumeUpBtn" class="secondary">Volume +</button></div>
-      <p class="hint">Gestures and voice commands control media loaded in this panel.</p>
-    </section>
-    <section id="voiceSection" class="panel nav-section" hidden>
-      <div class="section-heading"><div><span class="step">07</span><h2>Voice commands</h2></div><span id="voiceStatus" class="badge">Off</span></div>
-      <button id="voiceBtn" class="primary">Start voice commands</button>
-      <p class="hint">Try: “next slide”, “previous slide”, “scroll down”, “play”, “pause”, “send file”, or “join room [code]”. Browser speech recognition support varies.</p>
-      <p id="voiceTranscript" class="voice-transcript">Your recognized command will appear here.</p>
-    </section>
-    <section id="cursorSection" class="panel">
-      <div class="section-heading"><div><span class="step">08</span><h2>In-app cursor</h2></div><span class="muted">Camera driven</span></div>
-      <p class="hint">Point your index finger to move the on-screen cursor. Pinch thumb and index finger to click the highlighted control.</p>
-      <div class="cursor-demo"><span id="virtualCursor" class="virtual-cursor"></span><span>Cursor preview area</span></div>
-    </section>
-  </div>
-  <section id="settingsSection" class="panel nav-section" hidden><div class="section-heading"><h2>Settings</h2></div><p class="hint">Camera and microphone access are requested only when you start those features. Stop them when finished.</p><button id="leaveSessionBtn" class="secondary">Leave session</button></section>
-  <section id="securitySection" class="panel nav-section" hidden><div class="section-heading"><h2>Privacy & Security</h2><span class="badge">Security information</span></div><ul class="security-list"><li><b>Peer-to-peer transfer:</b> file data travels over WebRTC data channels when a direct connection is established. WebRTC data channels use DTLS encryption.</li><li><b>Room code:</b> share it only with people you intend to connect. A room code is not a password or identity verification.</li><li><b>File approval:</b> incoming files require the receiver to accept before the sender transmits file contents.</li><li><b>Camera and microphone:</b> access is controlled by your browser permission and the feature start/stop controls.</li><li><b>Server role:</b> the server handles room signalling; this project does not store received file contents on the server as part of the transfer flow.</li></ul><p class="hint">Use HTTPS in deployment. Do not share sensitive files with untrusted devices. Security depends on correct deployment and browser behaviour.</p></section>
-  <section id="helpSection" class="panel nav-section" hidden><div class="section-heading"><h2>Help & How to Use Gesture HCI</h2></div><h3>1. Connect devices</h3><p>Generate a room code on one device, then enter the same code on the other device. You can also show or scan the QR code. Wait until the peer connection is ready.</p><h3>2. Share files</h3><p>Open Files, choose individual files or a folder, select an item, then press Send. The receiving device must accept the incoming transfer before file data is sent. Folder sharing packages the selected folder into a ZIP archive.</p><h3>3. Camera and gestures</h3><p>Open Camera & Gestures and press Start camera, then Enable gestures. Place your hand fully inside the camera view, with good front lighting and a clear background. Keep your palm visible and avoid moving too quickly.</p><ul><li>👍 Thumbs up: scroll up.</li><li>👎 Thumbs down: scroll down.</li><li>✌️ V-sign: horizontal navigation in gesture mode.</li><li>☝️ Index finger: move the virtual cursor; pinch to click.</li><li>✊ Fist: send the selected file or folder.</li></ul><h3>4. Presentation</h3><p>Open a PDF, start presentation gesture mode, then move your hand to the right for next slide and left for previous slide. Keep your hand visible and test camera distance before presenting. Recognition range depends on camera quality, lighting and hand size in the frame.</p><h3>5. Voice control</h3><p>Press Start voice commands and try “next slide”, “previous slide”, “scroll down”, “play”, “pause” or “send file”. Browser speech recognition support varies.</p><h3>6. Troubleshooting</h3><p>If your hand is not detected, improve lighting, move closer to the camera and keep your full hand in frame. If a peer does not connect, check both devices use the same room code and a stable network.</p></section>
-  <footer>Gesture HCI · Peer-to-peer transfers operate directly between connected browsers when network conditions allow.</footer>
+  <div class="divider"><span>or</span></div>
+  <button id="entrySoloBtn" class="secondary wide">Start without a room (presentation only)</button>
+  <small id="entryHint">Rooms use a random code. Files go directly between devices and need the receiver’s approval.</small>
 </main>
-<script type="module" src="https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm"></script>
+
+<div id="appWorkspace" class="app-shell" hidden>
+  <nav class="side-nav" aria-label="Workspace sections">
+    <button class="nav-item active" data-target="dashboard"><i>▦</i><span>Dashboard</span></button>
+    <button class="nav-item" data-target="files"><i>▤</i><span>Files</span></button>
+    <button class="nav-item" data-target="camera"><i>◎</i><span>Camera &amp; Gestures</span></button>
+    <button class="nav-item" data-target="presentation"><i>▣</i><span>Presentation</span></button>
+    <button class="nav-item" data-target="voice"><i>◖</i><span>Voice Control</span></button>
+    <button class="nav-item" data-target="settings"><i>⚙</i><span>Settings</span></button>
+    <button class="nav-item" data-target="security"><i>⬡</i><span>Privacy &amp; Security</span></button>
+    <button class="nav-item help-nav" data-target="help"><i>?</i><span>Help</span></button>
+  </nav>
+
+  <div class="workspace-content">
+    <!-- DASHBOARD -->
+    <section id="dashboard" class="view">
+      <h1 class="view-title">Dashboard</h1>
+      <div class="quick-grid">
+        <button class="quick" data-go="presentation"><b>▣ Present slides</b><small>Open a PDF and control it by hand</small></button>
+        <button class="quick" data-go="camera"><b>◎ Start camera</b><small>Enable gesture control</small></button>
+        <button class="quick" data-go="files"><b>▤ Share files</b><small>Send to a connected device</small></button>
+        <button class="quick" data-go="help"><b>? How to use</b><small>Step-by-step guide</small></button>
+      </div>
+      <div class="grid-2">
+        <div class="panel">
+          <div class="section-heading"><h2>Connect devices</h2><span id="connectionBadge" class="badge">Not connected</span></div>
+          <div class="connect-row">
+            <label class="field grow">Room code<input id="roomCode" maxlength="20" placeholder="e.g. K7M2QX9P" autocomplete="off"></label>
+            <button id="joinBtn" class="primary">Join</button>
+            <button id="leaveBtn" class="secondary" disabled>Leave</button>
+          </div>
+          <div class="connection-foot"><span id="statusText">Create a room or enter a code to connect.</span><span><b id="peerCount">0</b> other device(s)</span></div>
+          <div class="room-tools">
+            <button id="createRoomBtn" class="secondary">Generate code</button>
+            <button id="showQrBtn" class="secondary">Show join QR</button>
+            <button id="scanQrBtn" class="secondary">Scan QR</button>
+            <button id="lockRoomBtn" class="secondary" disabled>Lock room</button>
+          </div>
+          <video id="qrCamera" playsinline muted hidden></video>
+          <div id="qrBox" class="qr-box" hidden></div>
+          <div id="peerList" class="peer-list"></div>
+        </div>
+        <div class="panel">
+          <div class="section-heading"><h2>Activity</h2><span id="transferCount" class="muted">No activity yet</span></div>
+          <div class="dashboard-metrics">
+            <div><b id="sentMetric">0</b><small>Sent</small></div><div><b id="receivedMetric">0</b><small>Received</small></div>
+            <div><b id="gestureMetric">0</b><small>Gestures</small></div><div><b id="voiceMetric">0</b><small>Voice</small></div>
+          </div>
+          <div id="activityList" class="activity-list"><div class="activity-empty">Sent and received files, gestures and voice commands appear here.</div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FILES -->
+    <section id="files" class="view" hidden>
+      <h1 class="view-title">Files</h1>
+      <div class="panel">
+        <div class="section-heading"><h2>File explorer</h2><span id="fileCount" class="muted">0 files</span></div>
+        <div class="file-actions">
+          <button id="folderBtn" class="primary">Choose folder</button>
+          <button id="filesBtn" class="secondary">Choose files</button>
+          <input id="folderInput" type="file" webkitdirectory multiple hidden>
+          <input id="fileInput" type="file" multiple hidden>
+          <input id="searchInput" class="search" type="search" placeholder="Search files…" aria-label="Search files">
+        </div>
+        <p class="hint" id="folderHint">Only files you explicitly choose are visible to this app. Nothing is uploaded to a server.</p>
+        <div id="fileList" class="file-list"></div>
+        <div class="selected-bar"><div><small>SELECTED</small><b id="selectedName">No file selected</b></div>
+          <button id="sendBtn" class="primary" disabled>Send selected ↗</button>
+          <button id="sendFolderBtn" class="secondary" disabled>Send folder as ZIP</button></div>
+        <div id="transferProgress" class="progress" hidden><div id="transferBar"></div></div>
+      </div>
+    </section>
+
+    <!-- CAMERA -->
+    <section id="camera" class="view" hidden>
+      <h1 class="view-title">Camera &amp; Gestures</h1>
+      <div class="panel">
+        <div class="section-heading"><h2>Live gesture control</h2><span id="gestureBadge" class="badge">Off</span></div>
+        <div class="camera-box">
+          <video id="camera" autoplay playsinline muted></video>
+          <canvas id="handCanvas" class="hand-canvas"></canvas>
+          <div id="cameraPlaceholder" class="camera-placeholder"><span>◎</span><b>Camera is off</b><small>Press “Start camera”. Video is processed on this device only.</small></div>
+          <div id="gestureOverlay" class="camera-overlay">Waiting for hand…</div>
+          <div id="distanceMeter" class="distance-meter" hidden>Hand size: —</div>
+        </div>
+        <div class="camera-actions">
+          <button id="cameraBtn" class="primary">Start camera</button>
+          <button id="gestureBtn" class="secondary" disabled>Enable gestures</button>
+          <label class="inline">Distance boost <input id="boostRange" type="range" min="1" max="3" step="0.25" value="1"><b id="boostLabel">1×</b></label>
+        </div>
+        <p class="hint" id="gestureStatus">Camera permission is requested only when you press Start camera.</p>
+        <div class="gesture-guide">
+          <div><span>☝️</span><b>Index finger</b><small>Moves the on-screen cursor</small></div>
+          <div><span>🤏</span><b>Pinch</b><small>Click what the cursor is on</small></div>
+          <div><span>👍</span><b>Thumbs up</b><small>Scroll up</small></div>
+          <div><span>👎</span><b>Thumbs down</b><small>Scroll down</small></div>
+          <div><span>✌️</span><b>V-sign + swipe</b><small>Next / previous file or slide</small></div>
+          <div><span>🖐️</span><b>Open palm + swipe</b><small>Next / previous slide (presenting)</small></div>
+          <div><span>✊</span><b>Fist (hold 1.5s)</b><small>Send selected file</small></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PRESENTATION -->
+    <section id="presentation" class="view" hidden>
+      <h1 class="view-title">Presentation</h1>
+      <div class="panel" id="stagePanel">
+        <div class="section-heading"><h2>Slides</h2><span id="presentationModeStatus" class="badge">Gestures off</span></div>
+        <div class="file-actions">
+          <input id="pdfInput" type="file" accept="application/pdf" hidden>
+          <button id="openPdfBtn" class="primary">Open PDF</button>
+          <button id="prevSlideBtn" class="secondary" disabled>◀ Previous</button>
+          <button id="nextSlideBtn" class="secondary" disabled>Next ▶</button>
+          <button id="fullscreenBtn" class="secondary" disabled>Full screen</button>
+          <span id="slideCount" class="muted">No presentation</span>
+        </div>
+        <div class="file-actions">
+          <button id="presentationModeBtn" class="primary">Start presenting with gestures</button>
+          <span class="hint">Starts the camera if needed. Swipe an open palm right = next, left = previous.</span>
+        </div>
+        <div id="stage" class="stage">
+          <canvas id="pdfCanvas" class="pdf-canvas"></canvas>
+          <span id="laser" class="laser" hidden></span>
+          <div id="stageToast" class="stage-toast" hidden></div>
+        </div>
+        <p class="hint">Using PowerPoint or Keynote? Export it as PDF first. Keyboard ← → also work. Tip: stand 2–4 m away and raise <b>Distance boost</b> in Camera &amp; Gestures if your hand is not detected.</p>
+      </div>
+      <div class="panel">
+        <div class="section-heading"><h2>Media controls</h2><span class="muted">In-app media</span></div>
+        <input id="mediaInput" type="file" accept="audio/*,video/*" hidden>
+        <div class="file-actions"><button id="openMediaBtn" class="primary">Open audio / video</button>
+          <button id="mediaPlayBtn" class="secondary">Play / pause</button>
+          <button id="volumeDownBtn" class="secondary">Volume −</button>
+          <button id="volumeUpBtn" class="secondary">Volume +</button></div>
+        <video id="mediaPlayer" controls playsinline class="media-player"></video>
+      </div>
+    </section>
+
+    <!-- VOICE -->
+    <section id="voice" class="view" hidden>
+      <h1 class="view-title">Voice Control</h1>
+      <div class="panel">
+        <div class="section-heading"><h2>Voice commands</h2><span id="voiceStatus" class="badge">Off</span></div>
+        <button id="voiceBtn" class="primary">Start voice commands</button>
+        <p class="hint">Say: “next slide”, “previous slide”, “scroll down”, “scroll up”, “play”, “pause”, “volume up”, “volume down”, “send file”, “open presentation”.</p>
+        <p class="hint warn">Privacy note: your browser’s speech service may send audio to its vendor (for example Google in Chrome). Leave this off if that is a concern.</p>
+        <p id="voiceTranscript" class="voice-transcript">Your recognized command will appear here.</p>
+      </div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section id="settings" class="view" hidden>
+      <h1 class="view-title">Settings</h1>
+      <div class="panel">
+        <div class="section-heading"><h2>Gesture behaviour</h2></div>
+        <label class="setting"><span><b>Gesture speed</b><small>Longer pause between actions prevents accidental triggers.</small></span>
+          <select id="setCooldown"><option value="600">Fast</option><option value="1000" selected>Normal</option><option value="1600">Careful</option></select></label>
+        <label class="setting"><span><b>Auto-stop camera when tab is hidden</b><small>Recommended for privacy.</small></span><input id="setAutoStop" type="checkbox" checked></label>
+        <label class="setting"><span><b>Show hand skeleton</b><small>Draw landmarks over the camera preview.</small></span><input id="setSkeleton" type="checkbox" checked></label>
+        <label class="setting"><span><b>Maximum file size to send</b><small>Files are checked and held in memory while transferring.</small></span>
+          <select id="setMaxSize"><option value="52428800">50 MB</option><option value="209715200" selected>200 MB</option></select></label>
+      </div>
+      <div class="panel">
+        <div class="section-heading"><h2>Session</h2></div>
+        <div class="file-actions"><button id="clearDataBtn" class="secondary">Clear activity &amp; files</button>
+          <button id="leaveSessionBtn" class="danger">Leave &amp; stop everything</button></div>
+        <p class="hint">“Leave &amp; stop everything” turns off the camera and microphone, disconnects peers and removes received files from memory.</p>
+      </div>
+    </section>
+
+    <!-- SECURITY -->
+    <section id="security" class="view" hidden>
+      <h1 class="view-title">Privacy &amp; Security</h1>
+      <div class="panel">
+        <div class="section-heading"><h2>Your data stays with you</h2><span class="badge live">Protected</span></div>
+        <ul class="security-list">
+          <li><b>Camera never leaves your device.</b> Hand tracking runs inside your browser. No video, image or landmark is sent to the server or to other devices.</li>
+          <li><b>Files go device-to-device.</b> Transfers use WebRTC data channels encrypted with DTLS. The server only introduces devices; it never receives file data.</li>
+          <li><b>Receiver must approve.</b> Nothing is sent until the other person taps Accept, and unapproved data is dropped.</li>
+          <li><b>Integrity check.</b> Every file carries a SHA-256 fingerprint verified on arrival; mismatches are discarded.</li>
+          <li><b>Random room codes, room lock and limits.</b> Generated codes are random, rooms hold at most 4 devices, the owner can lock a room, and join attempts are rate-limited.</li>
+          <li><b>No third-party scripts.</b> All libraries are served from this app. A strict Content-Security-Policy blocks injected code.</li>
+          <li><b>Nothing stored.</b> The server keeps no files, names or history. Activity lives in this tab and disappears when you leave.</li>
+        </ul>
+      </div>
+      <div class="panel">
+        <div class="section-heading"><h2>Verify your connection</h2></div>
+        <p class="hint">When connected, both devices show a <b>security code</b>. Compare it out loud or by message. If the codes match, nobody is intercepting the link.</p>
+        <div id="fingerprintBox" class="fingerprint">Not connected yet</div>
+      </div>
+      <div class="panel"><p class="hint">Be honest with yourself about limits: a room code is not a password, so share it only with people you trust and lock the room once everyone has joined. Voice commands use your browser’s speech service. Use HTTPS in deployment.</p></div>
+    </section>
+
+    <!-- HELP -->
+    <section id="help" class="view" hidden>
+      <h1 class="view-title">Help &amp; How to Use</h1>
+      <div class="panel help">
+        <details open><summary>1. Give a presentation with gestures</summary><ol>
+          <li>Export your slides as <b>PDF</b> (PowerPoint: File → Export → PDF).</li>
+          <li>Open <b>Presentation</b> → <b>Open PDF</b>.</li>
+          <li>Press <b>Start presenting with gestures</b> and allow the camera.</li>
+          <li>Put the camera (laptop or webcam) where it sees you, then press <b>Full screen</b>.</li>
+          <li><b>Open palm, swipe right</b> = next slide. <b>Open palm, swipe left</b> = previous slide.</li>
+          <li>Point with your <b>index finger</b> to show a red laser dot on the slide.</li>
+        </ol></details>
+        <details><summary>2. Standing at a distance (2–4 metres)</summary><ul>
+          <li>Face the camera with light on your face and hands; avoid a bright window behind you.</li>
+          <li>Open <b>Camera &amp; Gestures</b> and watch <b>Hand size</b>. If it says “too small”, raise <b>Distance boost</b> (up to 3×) or move closer.</li>
+          <li>Keep your hand above your waist, palm facing the camera, fingers spread.</li>
+          <li>Use a <b>big, smooth, deliberate swipe</b> (about 30 cm), then pause a second.</li>
+          <li>A full-HD external webcam works much better than a small laptop camera at a distance.</li>
+          <li>Always test in the actual room before the real presentation. Detection range varies with camera, light and hand size.</li>
+        </ul></details>
+        <details><summary>3. Gesture cheat sheet</summary>
+          <table><tr><th>Gesture</th><th>Action</th></tr>
+          <tr><td>🖐️ Open palm + swipe right / left</td><td>Next / previous slide (presenting)</td></tr>
+          <tr><td>✌️ V-sign + swipe right / left</td><td>Next / previous file or slide</td></tr>
+          <tr><td>☝️ Index finger</td><td>Move cursor / laser pointer</td></tr>
+          <tr><td>🤏 Pinch</td><td>Click</td></tr>
+          <tr><td>👍 / 👎</td><td>Scroll up / down</td></tr>
+          <tr><td>✊ Fist held 1.5 s</td><td>Send selected file (receiver must accept)</td></tr></table></details>
+        <details><summary>4. Connect two devices &amp; share files</summary><ol>
+          <li>On device A press <b>Create private room</b>. Show the <b>QR</b> or read the code.</li>
+          <li>On device B scan the QR or type the code and press <b>Join</b>.</li>
+          <li>Compare the <b>security code</b> in Privacy &amp; Security on both devices.</li>
+          <li>Open <b>Files</b>, choose a file or folder, press <b>Send</b>. The receiver taps <b>Accept</b>, then downloads from Activity.</li>
+          <li>Press <b>Lock room</b> when everyone has joined.</li></ol></details>
+        <details><summary>5. Voice commands</summary><p>Open <b>Voice Control</b>, press Start and say “next slide”, “previous slide”, “scroll down”, “play”, “pause”, “send file”. Works in Chrome/Edge; audio may go to the browser’s speech service.</p></details>
+        <details><summary>6. Troubleshooting</summary><ul>
+          <li><b>Hand not detected:</b> more light, move closer, raise Distance boost, keep full hand in frame.</li>
+          <li><b>Wrong gesture:</b> slow down, increase “Gesture speed → Careful” in Settings.</li>
+          <li><b>Camera blocked:</b> click the lock icon in the address bar and allow the camera. Needs HTTPS or localhost.</li>
+          <li><b>Devices won’t connect:</b> same room code, stable network. Some office networks block direct links.</li>
+          <li><b>Skeleton or model won’t load:</b> hand tracking needs to download its model once (needs internet).</li></ul></details>
+        <details><summary>7. Keyboard shortcuts</summary><p>← / → change slide · F full screen · Esc exit full screen · Tab moves between controls.</p></details>
+      </div>
+    </section>
+    <footer>Gesture HCI · Camera and files stay on your devices.</footer>
+  </div>
+</div>
+
+<span id="virtualCursor" class="virtual-cursor" hidden></span>
+<dialog id="approveDialog" class="dialog">
+  <h3>Incoming file</h3>
+  <p id="approveText"></p>
+  <p class="hint">Only accept files from someone you know.</p>
+  <div class="dialog-actions"><button id="declineBtn" class="secondary">Decline</button><button id="acceptBtn" class="primary">Accept</button></div>
+</dialog>
 </body>
 </html>

@@ -1,545 +1,624 @@
-import { FilesetResolver, HandLandmarker } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm";
-
+/* Gesture HCI — client. No static imports: every heavy library is loaded on demand from this origin,
+   so a failure in one feature can never break navigation or the rest of the app. */
+"use strict";
 const $ = id => document.getElementById(id);
-const socket = io({ transports: ["websocket", "polling"] });
-const rtcConfig = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }, { urls: "stun:stun1.l.google.com:19302" }] };
-const CHUNK = 48 * 1024;
-let room = null, peers = new Map(), files = [], selectedIndex = -1, folderLoaded = false, folderFiles = [];
-let cameraStream = null, landmarker = null, gestureEnabled = false, lastGesture = "", gestureSince = 0, lastActionAt = 0, detectionTimer = null;
-let receiveState = new Map();
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const on = (id, ev, fn) => { const el = $(id); if (el) el.addEventListener(ev, fn); };
+const safe = fn => (...a) => { try { const r = fn(...a); if (r && r.catch) r.catch(e => console.error(e)); return r; } catch (e) { console.error(e); } };
 
-function setStatus(message) { $("statusText").textContent = message; }
-function setBadge(message, live=false) { $("connectionBadge").textContent = message; $("connectionBadge").classList.toggle("live", live); }
-function prettySize(bytes) { if (bytes < 1024) return `${bytes} B`; if (bytes < 1048576) return `${(bytes/1024).toFixed(1)} KB`; return `${(bytes/1048576).toFixed(1)} MB`; }
-let sentTotal=0, receivedTotal=0, gestureTotal=0, voiceTotal=0;
-function addActivity(title, detail) {
-  if (title.startsWith("Sent")) { sentTotal++; const m=$("sentMetric"); if(m)m.textContent=sentTotal; }
-  if (title.startsWith("Received")) { receivedTotal++; const m=$("receivedMetric"); if(m)m.textContent=receivedTotal; }
-  if (title.startsWith("Gesture")) { gestureTotal++; const m=$("gestureMetric"); if(m)m.textContent=gestureTotal; }
-  if (title.startsWith("Voice")) { voiceTotal++; const m=$("voiceMetric"); if(m)m.textContent=voiceTotal; }
+/* ---------- Settings (non-sensitive, stored locally) ---------- */
+const settings = { cooldown: 1000, autoStop: true, skeleton: true, maxSize: 209715200 };
+try { Object.assign(settings, JSON.parse(localStorage.getItem("ghci-settings") || "{}")); } catch {}
+function saveSettings() { try { localStorage.setItem("ghci-settings", JSON.stringify(settings)); } catch {} }
+
+/* ---------- UI helpers ---------- */
+function showToast(msg) {
+  document.querySelector(".toast-message")?.remove();
+  const el = document.createElement("div"); el.className = "toast-message"; el.setAttribute("role", "status"); el.textContent = msg;
+  document.body.append(el); setTimeout(() => el.remove(), 2800);
+}
+function setStatus(m) { const el = $("statusText"); if (el) el.textContent = m; }
+function setBadge(m, live) { const b = $("connectionBadge"); b.textContent = m; b.classList.toggle("live", !!live); }
+function prettySize(n) { return n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`; }
+const counts = { sent: 0, received: 0, gesture: 0, voice: 0 };
+function addActivity(kind, title, detail, node) {
+  if (kind in counts) { counts[kind]++; const m = $(kind + "Metric"); if (m) m.textContent = counts[kind]; }
+  const list = $("activityList"); list.querySelector(".activity-empty")?.remove();
   const row = document.createElement("div"); row.className = "activity-item";
   const a = document.createElement("span"); a.textContent = title;
-  const b = document.createElement("small"); b.textContent = detail;
-  row.append(a,b); $("activityList").prepend(row);
-  $("transferCount").textContent = `${$("activityList").children.length} activity item(s)`;
-  const empty = $("activityList").querySelector(".activity-empty"); if (empty) empty.remove();
+  const b = document.createElement("small"); if (node) b.append(node); else b.textContent = detail || "";
+  row.append(a, b); list.prepend(row);
+  while (list.children.length > 60) list.lastChild.remove();
+  $("transferCount").textContent = `${list.children.length} item(s)`;
+}
+
+/* ---------- Navigation (runs first; independent of every other feature) ---------- */
+const VIEWS = ["dashboard", "files", "camera", "presentation", "voice", "settings", "security", "help"];
+function showView(id) {
+  if (!VIEWS.includes(id)) id = "dashboard";
+  VIEWS.forEach(v => { const el = $(v); if (el) el.hidden = v !== id; });
+  document.querySelectorAll(".nav-item").forEach(b => {
+    const active = b.dataset.target === id; b.classList.toggle("active", active);
+    if (active) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+  });
+  if (location.hash.slice(1) !== id) history.replaceState(null, "", "#" + id);
+  window.scrollTo({ top: 0 });
+  if (id === "presentation" && currentPdf) renderPdfPage(pdfPage);
+}
+function enterWorkspace(view) {
+  $("entryScreen").hidden = true; $("appWorkspace").hidden = false; showView(view || "dashboard");
+}
+document.querySelectorAll(".nav-item").forEach(b => b.addEventListener("click", () => showView(b.dataset.target)));
+document.querySelectorAll("[data-go]").forEach(b => b.addEventListener("click", () => showView(b.dataset.go)));
+on("topHelpBtn", "click", () => { if ($("appWorkspace").hidden) enterWorkspace("help"); else showView("help"); });
+window.addEventListener("hashchange", () => { const h = location.hash.slice(1); if (VIEWS.includes(h) && !$("appWorkspace").hidden) showView(h); });
+
+/* ---------- Room codes ---------- */
+const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+function randomCode(len = 8) {
+  const a = new Uint32Array(len); crypto.getRandomValues(a);
+  return [...a].map(n => ALPHABET[n % ALPHABET.length]).join("");
+}
+const cleanCode = s => String(s || "").trim().toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, 20);
+function codeFromText(text) { const m = /join=([A-Za-z0-9-]+)/.exec(text); return cleanCode(m ? m[1] : text); }
+
+/* ---------- Signalling + WebRTC ---------- */
+const socket = typeof io === "function" ? io({ transports: ["websocket", "polling"] }) : null;
+const rtcConfig = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }, { urls: "stun:stun1.l.google.com:19302" }] };
+let room = null, isOwner = false, roomLocked = false;
+const peers = new Map();
+const sha256Hex = async buf => [...new Uint8Array(await crypto.subtle.digest("SHA-256", buf))].map(b => b.toString(16).padStart(2, "0")).join("");
+
+async function connectionCode(pc) {
+  const fp = sdp => (sdp?.match(/a=fingerprint:\S+ [0-9A-F:]+/gi) || []).map(s => s.split(" ")[1].toUpperCase());
+  const all = [...fp(pc.localDescription?.sdp), ...fp(pc.remoteDescription?.sdp)].sort().join("|");
+  if (!all) return null;
+  const hex = await sha256Hex(new TextEncoder().encode(all));
+  return hex.slice(0, 12).toUpperCase().match(/.{4}/g).join("-");
 }
 function updatePeers() {
   $("peerCount").textContent = peers.size;
   $("peerList").replaceChildren();
-  for (const [id, entry] of peers) {
+  let code = null;
+  for (const entry of peers.values()) {
     const chip = document.createElement("span"); chip.className = "peer-chip";
-    chip.textContent = `${entry.label || "Device"} · ${entry.channel?.readyState === "open" ? "ready" : "connecting"}`;
-    $("peerList").append(chip);
+    const ready = entry.channel?.readyState === "open";
+    chip.textContent = `${entry.label} · ${ready ? "ready" : "connecting"}`;
+    $("peerList").append(chip); if (ready && entry.code) code = entry.code;
   }
+  $("fingerprintBox").textContent = code ? `Security code: ${code}` : "Not connected yet";
   if (room) setBadge(peers.size ? "Room connected" : "Waiting for devices", true);
+  const ready = [...peers.values()].some(p => p.channel?.readyState === "open");
+  $("sendFolderBtn").disabled = !files.length || !ready;
+  updateSelected();
 }
 function makePeer(id, initiator) {
   if (peers.has(id)) return peers.get(id);
   const pc = new RTCPeerConnection(rtcConfig);
-  const entry = { pc, channel: null, label: `Device ${peers.size+1}` };
-  peers.set(id, entry); updatePeers();
-  pc.onicecandidate = e => { if (e.candidate) socket.emit("ice-candidate", { to:id, payload:e.candidate }); };
-  pc.onconnectionstatechange = () => {
-    if (["failed","closed","disconnected"].includes(pc.connectionState)) {
-      if (pc.connectionState !== "disconnected") dropPeer(id);
-    }
-    updatePeers();
-  };
+  const entry = { pc, channel: null, label: `Device ${peers.size + 1}`, code: null, pending: [] };
+  peers.set(id, entry);
+  pc.onicecandidate = e => { if (e.candidate) socket.emit("ice-candidate", { to: id, payload: e.candidate }); };
+  pc.onconnectionstatechange = () => { if (["failed", "closed"].includes(pc.connectionState)) dropPeer(id); else updatePeers(); };
   pc.ondatachannel = e => attachChannel(id, e.channel);
-  if (initiator) attachChannel(id, pc.createDataChannel("gesture-hci", { ordered:true }));
-  return entry;
+  if (initiator) attachChannel(id, pc.createDataChannel("gesture-hci", { ordered: true }));
+  updatePeers(); return entry;
 }
-function attachChannel(id, channel) {
+function attachChannel(id, ch) {
   const entry = peers.get(id); if (!entry) return;
-  entry.channel = channel;
-  channel.binaryType = "arraybuffer";
-  channel.onopen = updatePeers;
-  channel.onclose = updatePeers;
-  channel.onmessage = event => handleData(id, event.data);
+  entry.channel = ch; ch.binaryType = "arraybuffer";
+  ch.onopen = async () => { entry.code = await connectionCode(entry.pc).catch(() => null); updatePeers(); showToast("Device connected 🔒 Compare the security code in Privacy & Security"); };
+  ch.onclose = updatePeers;
+  ch.onmessage = e => handleData(id, e.data);
+}
+function dropPeer(id) {
+  const e = peers.get(id); if (e) try { e.pc.close(); } catch {}
+  peers.delete(id);
+  for (const [tid, p] of pendingTransfers) if (p.peerId === id) p.resolve(false);
+  for (const [tid, s] of receiveState) if (s.peerId === id) receiveState.delete(tid);
   updatePeers();
 }
 async function startOffer(id) {
-  const entry = makePeer(id, true);
-  const offer = await entry.pc.createOffer();
-  await entry.pc.setLocalDescription(offer);
-  socket.emit("offer", { to:id, payload:entry.pc.localDescription });
+  const e = makePeer(id, true);
+  await e.pc.setLocalDescription(await e.pc.createOffer());
+  socket.emit("offer", { to: id, payload: e.pc.localDescription });
 }
-function dropPeer(id) {
-  const entry = peers.get(id); if (entry) { try { entry.pc.close(); } catch {} }
-  peers.delete(id); updatePeers();
+async function flushCandidates(e) { for (const c of e.pending.splice(0)) await e.pc.addIceCandidate(c).catch(() => {}); }
+function updateLockUi() {
+  const b = $("lockRoomBtn"); b.disabled = !room || !isOwner;
+  b.textContent = roomLocked ? "Unlock room" : "Lock room";
+  $("roomChip").hidden = !room; $("roomChip").textContent = room ? `Room ${room}${roomLocked ? " 🔒" : ""}` : "";
 }
-socket.on("connect", () => { if (room) socket.emit("join-room", room); });
-socket.on("room-joined", async data => {
-  room = data.room;
-  $("roomCode").value = room;
-  $("joinBtn").disabled = true; $("leaveBtn").disabled = false;
-  setStatus(`Joined ${room}. Waiting for devices or connecting to existing members.`);
-  setBadge("Room connected", true);
-  for (const id of data.peers || []) await startOffer(id);
-  updatePeers();
+function leaveRoom() {
+  socket?.emit("leave-room");
+  for (const id of [...peers.keys()]) dropPeer(id);
+  room = null; isOwner = false; roomLocked = false;
+  $("joinBtn").disabled = false; $("leaveBtn").disabled = true;
+  setBadge("Not connected"); setStatus("You are not in a room."); updateLockUi(); updatePeers();
+}
+function joinRoom(code) {
+  code = cleanCode(code);
+  if (code.length < 4) { setStatus("Enter a room code of at least 4 characters."); $("entryHint").textContent = "Enter a room code of at least 4 characters."; return false; }
+  if (!socket) { setStatus("Cannot reach the server."); return false; }
+  room = code; socket.emit("join-room", code); return true;
+}
+if (socket) {
+  socket.on("connect", () => { if (room) socket.emit("join-room", room); });
+  socket.on("room-joined", async d => {
+    room = d.room; isOwner = !!d.owner; roomLocked = !!d.locked;
+    $("roomCode").value = room; $("joinBtn").disabled = true; $("leaveBtn").disabled = false;
+    setStatus(`Joined ${room}. Waiting for devices…`); setBadge("Room connected", true); updateLockUi();
+    if (!$("entryScreen").hidden) { enterWorkspace("dashboard"); showToast("Joined room — your files stay on your devices 💜"); }
+    for (const id of d.peers || []) await startOffer(id);
+    updatePeers();
+  });
+  socket.on("room-lock", d => { roomLocked = !!d.locked; updateLockUi(); showToast(roomLocked ? "Room locked" : "Room unlocked"); });
+  socket.on("peer-joined", () => setStatus("A device joined. Establishing a direct, encrypted connection…"));
+  socket.on("offer", async m => {
+    try {
+      const e = makePeer(m.from, false);
+      await e.pc.setRemoteDescription(m.payload);
+      await e.pc.setLocalDescription(await e.pc.createAnswer());
+      socket.emit("answer", { to: m.from, payload: e.pc.localDescription }); await flushCandidates(e);
+    } catch (err) { console.error(err); setStatus("Could not connect to a device. Please rejoin the room."); }
+  });
+  socket.on("answer", async m => { const e = peers.get(m.from); if (!e) return; try { await e.pc.setRemoteDescription(m.payload); await flushCandidates(e); } catch (err) { console.error(err); } });
+  socket.on("ice-candidate", async m => {
+    const e = peers.get(m.from); if (!e) return;
+    try { if (e.pc.remoteDescription) await e.pc.addIceCandidate(m.payload); else e.pending.push(m.payload); } catch {}
+  });
+  socket.on("peer-left", ({ peerId }) => { dropPeer(peerId); setStatus("A device left the room."); });
+  socket.on("app-error", msg => { room = $("joinBtn").disabled ? room : null; setStatus(msg); $("entryHint").textContent = msg; showToast(msg); });
+  socket.on("disconnect", () => { setBadge("Reconnecting…"); setStatus("Connection to server lost. Reconnecting…"); });
+}
+on("joinBtn", "click", () => joinRoom($("roomCode").value));
+on("leaveBtn", "click", () => { leaveRoom(); showToast("You left the room"); });
+on("createRoomBtn", "click", () => { const c = randomCode(); $("roomCode").value = c; setStatus("Private room code generated. Press Join, then share the code or QR."); });
+on("lockRoomBtn", "click", () => socket?.emit("lock-room", !roomLocked));
+on("entryJoinBtn", "click", () => joinRoom($("entryRoomCode").value));
+on("entryCreateBtn", "click", () => { const c = randomCode(); $("entryRoomCode").value = c; joinRoom(c); });
+on("entrySoloBtn", "click", () => { enterWorkspace("presentation"); showToast("Presentation mode — no room needed"); });
+on("entryRoomCode", "keydown", e => { if (e.key === "Enter") joinRoom($("entryRoomCode").value); });
+on("showQrBtn", "click", () => {
+  const code = cleanCode($("roomCode").value);
+  if (!code) { setStatus("Generate or enter a room code first."); return; }
+  const box = $("qrBox"); box.hidden = false; box.replaceChildren();
+  const img = new Image(); img.alt = `QR code to join room ${code}`; img.width = 240; img.height = 240;
+  img.onerror = () => { box.textContent = `QR failed. Use the code: ${code}`; };
+  img.src = "/api/qr?text=" + encodeURIComponent(`${location.origin}/#join=${code}`);
+  box.append(img); setStatus("Scan this QR with the other device to join.");
 });
-socket.on("peer-joined", data => {
-  setStatus("A new device joined. Establishing a direct connection…");
-});
-socket.on("offer", async msg => {
+let qrStream = null;
+on("scanQrBtn", "click", async () => {
+  if (!("BarcodeDetector" in window)) { setStatus("QR scanning is not supported in this browser. Type the room code instead."); return; }
   try {
-    const entry = makePeer(msg.from, false);
-    await entry.pc.setRemoteDescription(new RTCSessionDescription(msg.payload));
-    const answer = await entry.pc.createAnswer();
-    await entry.pc.setLocalDescription(answer);
-    socket.emit("answer", { to:msg.from, payload:entry.pc.localDescription });
-    if (entry.pendingCandidates) for (const c of entry.pendingCandidates) await entry.pc.addIceCandidate(c);
-    entry.pendingCandidates = [];
-  } catch (e) { console.error(e); setStatus("Could not connect to a device. Please rejoin the room."); }
+    const v = $("qrCamera"); qrStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+    v.srcObject = qrStream; v.hidden = false; await v.play();
+    const det = new BarcodeDetector({ formats: ["qr_code"] });
+    const scan = async () => {
+      if (!qrStream) return;
+      try { const r = await det.detect(v); if (r.length) { $("roomCode").value = codeFromText(r[0].rawValue); stopQr(); setStatus("QR scanned. Press Join."); return; } } catch {}
+      requestAnimationFrame(scan);
+    }; scan();
+  } catch { setStatus("Could not start QR scanner. Check camera permission."); }
 });
-socket.on("answer", async msg => {
-  const entry = peers.get(msg.from); if (!entry) return;
-  try {
-    await entry.pc.setRemoteDescription(new RTCSessionDescription(msg.payload));
-    if (entry.pendingCandidates) for (const c of entry.pendingCandidates) await entry.pc.addIceCandidate(c);
-    entry.pendingCandidates = [];
-  } catch (e) { console.error(e); }
-});
-socket.on("ice-candidate", async msg => {
-  const entry = peers.get(msg.from); if (!entry) return;
-  try {
-    const candidate = new RTCIceCandidate(msg.payload);
-    if (entry.pc.remoteDescription) await entry.pc.addIceCandidate(candidate);
-    else (entry.pendingCandidates ||= []).push(candidate);
-  } catch (e) { console.warn("ICE candidate skipped", e); }
-});
-socket.on("peer-left", ({peerId}) => { dropPeer(peerId); setStatus("A device left the room."); });
-socket.on("app-error", message => { setStatus(message); alert(message); });
-socket.on("disconnect", () => { setBadge("Reconnecting…"); setStatus("Connection to signaling server lost. Reconnecting…"); });
+function stopQr() { qrStream?.getTracks().forEach(t => t.stop()); qrStream = null; $("qrCamera").hidden = true; }
 
-$("joinBtn").addEventListener("click", () => {
-  const code = $("roomCode").value.trim().toUpperCase();
-  if (!code) return setStatus("Enter a room code first.");
-  room = code; socket.emit("join-room", code);
-});
-$("leaveBtn").addEventListener("click", () => {
-  socket.emit("leave-room"); for (const id of [...peers.keys()]) dropPeer(id);
-  room = null; $("joinBtn").disabled = false; $("leaveBtn").disabled = true;
-  setBadge("Not connected"); setStatus("You left the room.");
-});
-
+/* ---------- Files ---------- */
+let files = [], selectedIndex = -1, folderFiles = [];
 function renderFiles() {
-  const query = $("searchInput").value.toLowerCase();
-  const visible = files.map((file,index)=>({file,index})).filter(x=>x.file.name.toLowerCase().includes(query));
-  $("fileList").replaceChildren(); $("fileList").classList.toggle("empty", visible.length===0);
-  $("fileCount").textContent = `${files.length} file(s)`;
+  const q = $("searchInput").value.toLowerCase(), list = $("fileList");
+  const visible = files.map((file, index) => ({ file, index })).filter(x => (x.file.webkitRelativePath || x.file.name).toLowerCase().includes(q));
+  list.replaceChildren(); $("fileCount").textContent = `${files.length} file(s)`;
   if (!visible.length) {
-    const empty = document.createElement("div"); empty.className="empty-state";
-    empty.innerHTML = "<span class='empty-icon'>▤</span><b>No matching files</b><span>Choose a folder or change your search.</span>";
-    $("fileList").append(empty);
+    const e = document.createElement("div"); e.className = "empty-state";
+    const ic = document.createElement("span"); ic.className = "empty-icon"; ic.textContent = "▤";
+    const b = document.createElement("b"); b.textContent = files.length ? "No matching files" : "Your files will appear here";
+    const s = document.createElement("span"); s.textContent = files.length ? "Change your search." : "Choose a folder or select files to get started.";
+    e.append(ic, b, s); list.append(e);
   }
-  for (const item of visible) {
-    const row = document.createElement("button"); row.className = "file-row" + (item.index===selectedIndex ? " active":"");
-    row.type="button";
-    const icon=document.createElement("span"); icon.className="file-icon"; icon.textContent="▧";
-    const meta=document.createElement("span"); meta.className="file-meta";
-    const name=document.createElement("span"); name.className="file-name"; name.textContent=item.file.webkitRelativePath || item.file.name;
-    const size=document.createElement("span"); size.className="file-size"; size.textContent=prettySize(item.file.size);
-    meta.append(name,size); row.append(icon,meta);
-    row.addEventListener("click",()=>selectFile(item.index));
-    $("fileList").append(row);
+  for (const { file, index } of visible) {
+    const row = document.createElement("button"); row.type = "button"; row.className = "file-row" + (index === selectedIndex ? " active" : "");
+    const meta = document.createElement("span"); meta.className = "file-meta";
+    const n = document.createElement("span"); n.className = "file-name"; n.textContent = file.webkitRelativePath || file.name;
+    const s = document.createElement("span"); s.className = "file-size"; s.textContent = prettySize(file.size);
+    meta.append(n, s); row.append(meta); row.addEventListener("click", () => selectFile(index)); list.append(row);
   }
   updateSelected();
 }
-function selectFile(index) {
-  if (index<0 || index>=files.length) return;
-  selectedIndex=index; renderFiles();
-  const active=$("fileList").querySelector(".file-row.active"); if(active) active.scrollIntoView({block:"nearest"});
-}
+function selectFile(i) { if (i < 0 || i >= files.length) return; selectedIndex = i; renderFiles(); $("fileList").querySelector(".active")?.scrollIntoView({ block: "nearest" }); }
 function updateSelected() {
-  const file=files[selectedIndex];
-  $("selectedName").textContent=file ? `${file.name} (${prettySize(file.size)})` : "No file selected";
-  $("sendBtn").disabled=!file || peers.size===0 || ![...peers.values()].some(p=>p.channel?.readyState==="open");
+  const f = files[selectedIndex];
+  $("selectedName").textContent = f ? `${f.name} (${prettySize(f.size)})` : "No file selected";
+  $("sendBtn").disabled = !f || ![...peers.values()].some(p => p.channel?.readyState === "open");
 }
-function addFiles(fileList) {
-  const incoming=[...fileList];
-  const known=new Set(files.map(f=>`${f.name}:${f.size}:${f.lastModified}`));
-  for (const f of incoming) if(!known.has(`${f.name}:${f.size}:${f.lastModified}`)) files.push(f);
-  files.sort((a,b)=>a.name.localeCompare(b.name));
-  if(files.length && selectedIndex<0) selectedIndex=0;
-  renderFiles();
-  if (typeof updateFolderSendButton === "function") updateFolderSendButton();
-  $("folderHint").textContent=`${files.length} file(s) available. Choose one, or use gestures to navigate.`;
+function addFiles(list) {
+  const known = new Set(files.map(f => `${f.webkitRelativePath || f.name}:${f.size}:${f.lastModified}`));
+  for (const f of list) if (!known.has(`${f.webkitRelativePath || f.name}:${f.size}:${f.lastModified}`)) files.push(f);
+  files.sort((a, b) => (a.webkitRelativePath || a.name).localeCompare(b.webkitRelativePath || b.name));
+  if (files.length && selectedIndex < 0) selectedIndex = 0;
+  $("folderHint").textContent = `${files.length} file(s) ready. Pick one and press Send.`; renderFiles();
 }
-$("folderBtn").addEventListener("click", async () => {
-  if ("showDirectoryPicker" in window) {
-    try {
-      const handle=await window.showDirectoryPicker({mode:"read"});
-      const found=[];
-      async function walk(dir,prefix="") {
-        for await (const [name,child] of dir.entries()) {
-          if(child.kind==="file") { const f=await child.getFile(); try { Object.defineProperty(f,"webkitRelativePath",{value:prefix+name}); } catch {} found.push(f); }
-          else if(child.kind==="directory") await walk(child,prefix+name+"/");
-        }
-      }
-      await walk(handle);
-      folderLoaded = true; folderFiles = found.slice();
-      addFiles(found);
-      $("folderHint").textContent=`Folder "${handle.name}" loaded. Browser access is permission-based.`;
-    } catch(e) { if(e.name!=="AbortError") { console.error(e); $("folderInput").click(); } }
-  } else {
-    $("folderInput").click();
-  }
-});
-$("filesBtn").addEventListener("click",()=>$("fileInput").click());
-$("folderInput").addEventListener("change",e=>{folderLoaded=true;folderFiles=[...e.target.files];addFiles(e.target.files);});
-$("fileInput").addEventListener("change",e=>addFiles(e.target.files));
-$("searchInput").addEventListener("input",renderFiles);
-$("sendBtn").addEventListener("click",()=>sendSelected());
+on("filesBtn", "click", () => $("fileInput").click());
+on("folderBtn", "click", () => $("folderInput").click());
+on("folderInput", "change", e => { folderFiles = [...e.target.files]; addFiles(folderFiles); e.target.value = ""; });
+on("fileInput", "change", e => { addFiles(e.target.files); e.target.value = ""; });
+on("searchInput", "input", renderFiles);
+on("sendBtn", "click", () => sendSelected());
+on("sendFolderBtn", "click", () => sendFolderArchive());
 
+/* ---------- Transfer with receiver approval + SHA-256 integrity ---------- */
+const CHUNK = 48 * 1024;
+const pendingTransfers = new Map(), approved = new Map(), receiveState = new Map(), downloadUrls = [];
+const cleanName = n => String(n || "file").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").slice(0, 120) || "file";
+const cleanPath = p => String(p || "").split("/").map(cleanName).filter(s => s && s !== "." && s !== "..").join("/").slice(0, 240);
+function progress(frac) { const p = $("transferProgress"); p.hidden = frac == null || frac >= 1; if (frac != null) $("transferBar").style.width = Math.round(frac * 100) + "%"; }
 async function sendSelected() {
-  const file=files[selectedIndex]; if(!file) return;
-  const ready=[...peers.entries()].filter(([,p])=>p.channel?.readyState==='open');
-  if(!ready.length){setStatus('No connected receiving devices yet.');return;}
-  let approved=0;
-  for(const [id,entry] of ready){
-    const transferId=crypto.randomUUID();
-    const request={type:'file-request',transferId,name:file.name,relativePath:file.webkitRelativePath||file.name,size:file.size,mime:file.type||'application/octet-stream'};
-    const accepted=await new Promise(resolve=>{
-      const timeout=setTimeout(()=>{pendingTransfers.delete(transferId);resolve(false);},60000);
-      pendingTransfers.set(transferId,{resolve:value=>{clearTimeout(timeout);pendingTransfers.delete(transferId);resolve(value);}});
-      entry.channel.send(JSON.stringify(request));
+  const file = files[selectedIndex]; if (!file) return;
+  if (file.size > settings.maxSize) { showToast(`File is larger than your ${prettySize(settings.maxSize)} limit (Settings).`); return; }
+  const ready = [...peers.entries()].filter(([, p]) => p.channel?.readyState === "open");
+  if (!ready.length) { setStatus("No connected device yet."); showToast("Connect a device first"); return; }
+  const buffer = await file.arrayBuffer(); const hash = await sha256Hex(buffer);
+  let okCount = 0;
+  for (const [id, entry] of ready) {
+    const transferId = crypto.randomUUID();
+    const req = { type: "file-request", transferId, name: cleanName(file.name), relativePath: cleanPath(file.webkitRelativePath || file.name), size: file.size, mime: file.type || "application/octet-stream" };
+    setStatus(`Waiting for ${entry.label} to accept ${file.name}…`);
+    const accepted = await new Promise(resolve => {
+      const t = setTimeout(() => { pendingTransfers.delete(transferId); resolve(false); }, 60000);
+      pendingTransfers.set(transferId, { peerId: id, resolve: v => { clearTimeout(t); pendingTransfers.delete(transferId); resolve(v); } });
+      try { entry.channel.send(JSON.stringify(req)); } catch { pendingTransfers.get(transferId)?.resolve(false); }
     });
-    if(!accepted) continue;
-    try{
-      entry.channel.send(JSON.stringify({...request,type:'file-start'}));
-      for(let offset=0;offset<file.size;offset+=CHUNK){
-        const buffer=await file.slice(offset,Math.min(offset+CHUNK,file.size)).arrayBuffer();
-        while(entry.channel.bufferedAmount>1024*1024) await new Promise(r=>setTimeout(r,30));
-        entry.channel.send(buffer);
+    if (!accepted) { showToast(`${entry.label} declined or did not answer`); continue; }
+    try {
+      entry.channel.send(JSON.stringify({ ...req, type: "file-start", sha256: hash }));
+      for (let off = 0; off < file.size; off += CHUNK) {
+        while (entry.channel.bufferedAmount > 1048576) await sleep(30);
+        entry.channel.send(buffer.slice(off, Math.min(off + CHUNK, file.size))); progress(off / file.size);
       }
-      entry.channel.send(JSON.stringify({type:'file-end',transferId})); approved++;
-    }catch(error){console.error(error);}
+      entry.channel.send(JSON.stringify({ type: "file-end", transferId })); okCount++;
+    } catch (e) { console.error(e); showToast("Transfer interrupted"); }
   }
-  if(approved){addActivity(`Sent ${file.name}`,`Accepted by ${approved} device(s) · ${prettySize(file.size)}`);setStatus(`File shared successfully with ${approved} device(s).`);showToast('File shared successfully! 💜');}
-  else setStatus('No receiver accepted the file. Nothing was transferred.');
+  progress(null);
+  if (okCount) { addActivity("sent", `Sent ${file.name}`, `${okCount} device(s) · ${prettySize(file.size)}`); setStatus("File shared successfully."); showToast("File shared successfully! 💜"); }
 }
-const pendingTransfers=new Map();
-
-function handleData(peerId,data) {
-  const entry=peers.get(peerId); if(!entry) return;
-  if(typeof data==='string'){
-    let msg;try{msg=JSON.parse(data);}catch{return;}
-    if(msg.type==='file-request'){
-      const size=prettySize(Number(msg.size)||0);
-      const accepted=window.confirm(`Incoming file request\n\n${msg.name}\n${size}\n\nAccept this file?`);
-      entry.channel.send(JSON.stringify({type:'file-response',transferId:msg.transferId,accepted}));
-      if(accepted) setStatus(`Accepted ${msg.name}. Receiving file…`); else setStatus(`Declined ${msg.name}.`);
-      return;
+async function sendFolderArchive() {
+  const src = folderFiles.length ? folderFiles : files;
+  if (!src.length) { showToast("Choose a folder first"); return; }
+  try {
+    setStatus("Preparing ZIP…"); await loadScript("/vendor/jszip/jszip.min.js");
+    const zip = new window.JSZip(); for (const f of src) zip.file(cleanPath(f.webkitRelativePath || f.name), f);
+    const blob = await zip.generateAsync({ type: "blob", compression: "DEFLATE", compressionOptions: { level: 4 } });
+    const archive = new File([blob], `shared-folder-${Date.now()}.zip`, { type: "application/zip" });
+    files.push(archive); selectedIndex = files.length - 1; renderFiles(); await sendSelected();
+  } catch (e) { console.error(e); setStatus("Could not create ZIP."); showToast("Could not create ZIP"); }
+}
+const approvalQueue = [];
+function askApproval(msg) {
+  return new Promise(resolve => {
+    approvalQueue.push({ msg, resolve }); if (approvalQueue.length === 1) nextApproval();
+  });
+}
+function nextApproval() {
+  const item = approvalQueue[0]; if (!item) return;
+  $("approveText").textContent = `${item.msg.name} — ${prettySize(item.msg.size)}`;
+  const dlg = $("approveDialog"), done = v => { dlg.close(); approvalQueue.shift().resolve(v); nextApproval(); };
+  $("acceptBtn").onclick = () => done(true); $("declineBtn").onclick = () => done(false);
+  dlg.oncancel = e => { e.preventDefault(); done(false); };
+  if (!dlg.open) dlg.showModal();
+}
+async function handleData(peerId, data) {
+  const entry = peers.get(peerId); if (!entry) return;
+  if (typeof data === "string") {
+    if (data.length > 4096) return;
+    let m; try { m = JSON.parse(data); } catch { return; }
+    if (m.type === "file-request") {
+      const size = Number(m.size);
+      if (!Number.isFinite(size) || size < 0 || size > settings.maxSize || typeof m.transferId !== "string") { entry.channel.send(JSON.stringify({ type: "file-response", transferId: m.transferId, accepted: false })); return; }
+      const info = { name: cleanName(m.name), relativePath: cleanPath(m.relativePath) || cleanName(m.name), size, mime: String(m.mime || "application/octet-stream").slice(0, 100), peerId };
+      showToast(`${entry.label} wants to send a file`);
+      const ok = await askApproval(info);
+      if (ok) approved.set(m.transferId, info);
+      try { entry.channel.send(JSON.stringify({ type: "file-response", transferId: m.transferId, accepted: ok })); } catch {}
+      setStatus(ok ? `Accepted ${info.name}. Receiving…` : `Declined ${info.name}.`); return;
     }
-    if(msg.type==='file-response'){
-      const pending=pendingTransfers.get(msg.transferId);if(pending)pending.resolve(!!msg.accepted);return;
+    if (m.type === "file-response") { const p = pendingTransfers.get(m.transferId); if (p && p.peerId === peerId) p.resolve(!!m.accepted); return; }
+    if (m.type === "file-start") {
+      const info = approved.get(m.transferId);
+      if (!info || info.peerId !== peerId) return;                       // never accept data that was not approved
+      approved.delete(m.transferId);
+      receiveState.set(m.transferId, { ...info, id: m.transferId, sha256: String(m.sha256 || ""), chunks: [], received: 0 }); return;
     }
-    if(msg.type==='file-start') receiveState.set(msg.transferId,{...msg,chunks:[],received:0,peerId});
-    if(msg.type==='file-end'){
-      const state=receiveState.get(msg.transferId);if(!state)return;
-      const blob=new Blob(state.chunks,{type:state.mime});const url=URL.createObjectURL(blob);
-      const a=document.createElement('a');a.href=url;a.download=state.name.split('/').pop();a.textContent=`Download ${state.name}`;
-      const row=document.createElement('div');row.className='activity-item';const left=document.createElement('span');left.textContent=`Received ${state.relativePath||state.name}`;const right=document.createElement('small');right.append(a);row.append(left,right);$('activityList').prepend(row);
-      $('transferCount').textContent=`${$('activityList').children.length} activity item(s)`;const empty=$('activityList').querySelector('.activity-empty');if(empty)empty.remove();
-      receivedTotal++;$('receivedMetric').textContent=receivedTotal;receiveState.delete(msg.transferId);showToast('File received successfully! 💜');setStatus(`Received ${state.name}. Use the download link in Activity.`);
+    if (m.type === "file-end") {
+      const st = receiveState.get(m.transferId); if (!st || st.peerId !== peerId) return;
+      receiveState.delete(m.transferId); progress(null);
+      const blob = new Blob(st.chunks, { type: "application/octet-stream" });
+      const hash = st.received === st.size ? await sha256Hex(await blob.arrayBuffer()) : "";
+      if (!hash || hash !== st.sha256) { showToast("⚠️ File failed the integrity check and was discarded"); addActivity("", `Rejected ${st.name}`, "Integrity check failed"); return; }
+      const url = URL.createObjectURL(blob); downloadUrls.push(url);
+      const a = document.createElement("a"); a.href = url; a.download = st.name; a.textContent = "Download ✓ verified";
+      addActivity("received", `Received ${st.relativePath}`, "", a); showToast("File received and verified! 💜"); setStatus(`Received ${st.name}. Download it from Activity.`);
     }
-  }else{
-    for(const state of receiveState.values())if(state.peerId===peerId){state.chunks.push(data);state.received+=data.byteLength;break;}
+  } else {
+    for (const st of receiveState.values()) if (st.peerId === peerId) {
+      st.received += data.byteLength;
+      if (st.received > st.size) { receiveState.delete(st.id); showToast("Transfer aborted: more data than approved"); return; }
+      st.chunks.push(data); progress(st.received / st.size); break;
+    }
   }
 }
 
-// --- MediaPipe hand landmark gesture controls ---
-const sleep = ms => new Promise(resolve=>setTimeout(resolve,ms));
-function fingersUp(lm) {
-  const wrist=lm[0];
-  const tips=[8,12,16,20], pips=[6,10,14,18];
-  return tips.map((tip,i)=>lm[tip].y < lm[pips[i]].y);
+/* ---------- Library loading (self-hosted) ---------- */
+const scriptCache = {};
+function loadScript(src) {
+  return scriptCache[src] ||= new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = () => rej(new Error("Failed to load " + src)); document.head.append(s); });
 }
-function classifyGesture(lm) {
-  const up=fingersUp(lm), count=up.filter(Boolean).length;
-  const thumbSpan=Math.hypot(lm[4].x-lm[2].x,lm[4].y-lm[2].y);
-  const thumbDy=lm[4].y-lm[2].y; // MediaPipe image coordinates: smaller y is higher on screen.
-  const pinch=Math.hypot(lm[4].x-lm[8].x,lm[4].y-lm[8].y)<0.055;
-  if(pinch) return "pinch";
-  if(count===4 && thumbSpan>0.10) return "open";
-  if(count===1 && up[0]) return "point";
-  // Detect vertical thumb direction before finger-count gestures.
-  // Finger-count heuristics can misread a tilted fist as "three".
-  const thumbDx=lm[4].x-lm[2].x;
-  const thumbVertical=Math.abs(thumbDy) > Math.abs(thumbDx)*0.85;
-  const curledOrAmbiguous=count<=3;
-  if(curledOrAmbiguous && thumbSpan>0.085 && thumbVertical && thumbDy < -0.045) return "thumbsUp";
-  if(curledOrAmbiguous && thumbSpan>0.085 && thumbVertical && thumbDy > 0.045) return "thumbsDown";
-  if(count===0) return "fist";
-  if(count===2 && up[0] && up[1]) return "victory";
-  if(count===3 && up[0] && up[1] && up[2]) return "three";
+
+/* ---------- Camera + hand tracking ---------- */
+let cameraStream = null, landmarker = null, gestureEnabled = false, presenting = false, detectTimer = null, lastVideoTime = -1, boost = 1;
+const focus = { x: .5, y: .5 }; let missFrames = 0; const cropCanvas = document.createElement("canvas");
+const CONN = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+const d2 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+function fingersUp(lm) { return [[8,6],[12,10],[16,14],[20,18]].map(([t, p]) => d2(lm[0], lm[t]) > d2(lm[0], lm[p]) * 1.08); }
+/* All thresholds are relative to palm size, so recognition does not depend on how far away you stand. */
+function classify(lm) {
+  const palm = d2(lm[0], lm[9]) || 0.01, up = fingersUp(lm), n = up.filter(Boolean).length;
+  const thumbSpan = d2(lm[4], lm[2]) / palm, dy = (lm[4].y - lm[2].y) / palm, dx = (lm[4].x - lm[2].x) / palm;
+  if (d2(lm[4], lm[8]) / palm < 0.28) return "pinch";
+  if (n === 4 && thumbSpan > 0.5) return "open";
+  if (n === 1 && up[0]) return "point";
+  if (n <= 3 && thumbSpan > 0.45 && Math.abs(dy) > Math.abs(dx) * .85 && Math.abs(dy) > 0.25) return dy < 0 ? "thumbsUp" : "thumbsDown";
+  if (n === 0) return "fist";
+  if (n === 2 && up[0] && up[1]) return "victory";
   return "none";
 }
 async function startCamera() {
   try {
-    cameraStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"user",width:{ideal:1280},height:{ideal:720}},audio:false});
-    $("camera").srcObject=cameraStream; $("cameraPlaceholder").hidden=true;
-    await $("camera").play();
-    const vision=await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
-    landmarker=await HandLandmarker.createFromOptions(vision,{
-      baseOptions:{modelAssetPath:"https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",delegate:"GPU"},
-      runningMode:"VIDEO",numHands:1
-    });
-    $("cameraBtn").textContent="Stop camera"; $("gestureBtn").disabled=false;
-    $("gestureStatus").textContent="Camera ready. Enable gestures. Thumbs up scrolls up, thumbs down scrolls down, and a horizontal V-sign navigates.";
-    if(detectionTimer)clearInterval(detectionTimer); detectionTimer=setInterval(detectGesture,100);
-  } catch(e) {
-    console.error(e); $("gestureStatus").textContent="Camera or hand-tracking could not start. Check camera permission and reload.";
-    alert("Could not start the camera. Please allow camera access and try again.");
+    $("gestureStatus").textContent = "Starting camera…";
+    cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+    const v = $("camera"); v.srcObject = cameraStream; $("cameraPlaceholder").hidden = true; await v.play();
+    $("camIndicator").hidden = false; $("cameraBtn").textContent = "Stop camera";
+    $("gestureStatus").textContent = "Loading hand tracking model (first time needs internet)…";
+    const vision = await import("/vendor/mediapipe/vision_bundle.mjs");
+    const fileset = await vision.FilesetResolver.forVisionTasks("/vendor/mediapipe/wasm");
+    const make = delegate => vision.HandLandmarker.createFromOptions(fileset, {
+      baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task", delegate },
+      runningMode: "VIDEO", numHands: 1, minHandDetectionConfidence: .4, minHandPresenceConfidence: .4, minTrackingConfidence: .4 });
+    try { landmarker = await make("GPU"); } catch { landmarker = await make("CPU"); }
+    if (!cameraStream) { landmarker.close?.(); landmarker = null; return; }
+    $("gestureBtn").disabled = false; $("distanceMeter").hidden = false;
+    $("gestureStatus").textContent = "Camera ready. Press “Enable gestures” (or start presenting).";
+    clearInterval(detectTimer); detectTimer = setInterval(safe(detectGesture), 66);
+  } catch (e) {
+    console.error(e); stopCamera();
+    $("gestureStatus").textContent = "Camera or hand tracking could not start. Allow camera access (HTTPS or localhost required) and check your internet for the model download.";
+    showToast("Could not start camera");
   }
 }
 function stopCamera() {
-  if(cameraStream) cameraStream.getTracks().forEach(t=>t.stop());
-  cameraStream=null; landmarker=null; gestureEnabled=false; if(detectionTimer){clearInterval(detectionTimer);detectionTimer=null;}
-  $("camera").srcObject=null; $("cameraPlaceholder").hidden=false;
-  $("cameraBtn").textContent="Start camera"; $("gestureBtn").textContent="Enable gestures";
-  $("gestureBtn").disabled=true; $("gestureBadge").textContent="Off";
+  cameraStream?.getTracks().forEach(t => t.stop()); cameraStream = null;
+  try { landmarker?.close?.(); } catch {} landmarker = null;
+  clearInterval(detectTimer); detectTimer = null; gestureEnabled = false; presenting = false;
+  $("camera").srcObject = null; $("cameraPlaceholder").hidden = false; $("camIndicator").hidden = true; $("distanceMeter").hidden = true;
+  $("cameraBtn").textContent = "Start camera"; $("gestureBtn").textContent = "Enable gestures"; $("gestureBtn").disabled = true;
+  $("gestureBadge").textContent = "Off"; $("gestureBadge").classList.remove("live");
+  $("presentationModeBtn").textContent = "Start presenting with gestures"; $("presentationModeStatus").textContent = "Gestures off"; $("presentationModeStatus").classList.remove("live");
+  $("virtualCursor").hidden = true; $("laser").hidden = true; clearHand();
 }
-$("cameraBtn").addEventListener("click",()=>cameraStream?stopCamera():startCamera());
-$("gestureBtn").addEventListener("click",()=>{
-  gestureEnabled=!gestureEnabled;
-  $("gestureBtn").textContent=gestureEnabled?"Disable gestures":"Enable gestures";
-  $("gestureBadge").textContent=gestureEnabled?"On":"Off";
-  $("gestureBadge").classList.toggle("live",gestureEnabled);
-  $("gestureStatus").textContent=gestureEnabled?"Thumbs up: scroll up. Thumbs down: scroll down. Move a V-sign left/right to navigate. Point with your index finger to control the cursor.":"Gesture control paused.";
+function setGestures(on_) {
+  gestureEnabled = on_;
+  $("gestureBtn").textContent = on_ ? "Disable gestures" : "Enable gestures";
+  $("gestureBadge").textContent = on_ ? "On" : "Off"; $("gestureBadge").classList.toggle("live", on_);
+  $("gestureStatus").textContent = on_ ? "Gestures active. See the guide below." : "Gesture control paused.";
+  if (!on_) { $("virtualCursor").hidden = true; $("laser").hidden = true; }
+}
+on("cameraBtn", "click", () => cameraStream ? stopCamera() : startCamera());
+on("gestureBtn", "click", () => setGestures(!gestureEnabled));
+on("boostRange", "input", e => { boost = Number(e.target.value); $("boostLabel").textContent = boost + "×"; });
+on("presentationModeBtn", "click", async () => {
+  if (presenting) { stopCamera(); showToast("Presenting stopped — camera off"); return; }
+  if (!currentPdf) showToast("Tip: open a PDF first");
+  if (!cameraStream) await startCamera();
+  if (!cameraStream || !landmarker) return;
+  presenting = true; setGestures(true);
+  $("presentationModeBtn").textContent = "Stop presenting"; $("presentationModeStatus").textContent = "Gestures on"; $("presentationModeStatus").classList.add("live");
+  showToast("Swipe an open palm right/left to change slides");
 });
-let lastVideoTime=-1;
-let previousFingerX=null, previousFingerY=null, previousVSignX=null, previousVSignY=null, lastVSignActionAt=0, lastPinch=false, lastTriggeredGesture="";
+function clearHand() { const c = $("handCanvas"), x = c.getContext("2d"); if (x) x.clearRect(0, 0, c.width, c.height); }
+function coverMap() {
+  const c = $("handCanvas"), v = $("camera"), w = c.clientWidth, h = c.clientHeight, vw = v.videoWidth, vh = v.videoHeight;
+  const s = Math.max(w / vw, h / vh), ox = (w - vw * s) / 2, oy = (h - vh * s) / 2;
+  return p => ({ x: w - (p.x * vw * s + ox), y: p.y * vh * s + oy });   // mirrored like the preview
+}
+function drawHand(pts) {
+  const c = $("handCanvas"), w = c.clientWidth, h = c.clientHeight, dpr = devicePixelRatio || 1;
+  if (c.width !== w * dpr || c.height !== h * dpr) { c.width = w * dpr; c.height = h * dpr; }
+  const ctx = c.getContext("2d"); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
+  if (!settings.skeleton) return;
+  const m = coverMap(); ctx.lineWidth = 3; ctx.lineCap = "round"; ctx.strokeStyle = "#5ce8f2";
+  for (const [a, b] of CONN) { const A = m(pts[a]), B = m(pts[b]); ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke(); }
+  pts.forEach((p, i) => { const P = m(p); ctx.beginPath(); ctx.arc(P.x, P.y, i === 0 ? 5 : 3.5, 0, 7); ctx.fillStyle = i === 4 ? "#ff75cf" : i === 8 ? "#a996ff" : "#8af7de"; ctx.fill(); });
+}
+
+/* ---------- Gesture engine ---------- */
+let cand = "", candN = 0, stable = "", stableSince = 0, firedHold = false, lastScroll = 0, lastClick = 0, lastSwipe = 0, trail = [], cursorPos = { x: .5, y: .5 };
 function detectGesture() {
-  if(!landmarker || !$("camera").videoWidth) return;
-  const video=$("camera");
-  if(video.currentTime===lastVideoTime) return;
-  lastVideoTime=video.currentTime;
-  const result=landmarker.detectForVideo(video,performance.now());
-  if(!gestureEnabled || !result.landmarks?.length) { clearHandLandmarks(); if(gestureEnabled) $("gestureOverlay").textContent="Show your hand…"; return; }
-  const lm=result.landmarks[0], gesture=classifyGesture(lm);
-  drawHandLandmarks(lm);
-  $("gestureOverlay").textContent=`Detected: ${gesture}`;
-  const cursor=$("virtualCursor");
-  const px=Math.max(0,Math.min(100,(1-lm[8].x)*100)), py=Math.max(0,Math.min(100,lm[8].y*100));
-  if(cursor){cursor.style.left=px+"%";cursor.style.top=py+"%";}
-  if(presentationGestureMode && currentPdf){
-    const x=lm[9].x;
-    if(presentationSwipeX===null)presentationSwipeX=x;
-    else if(Date.now()-presentationSwipeAt>900 && Math.abs(x-presentationSwipeX)>0.16){
-      const next=x<presentationSwipeX;renderPdfPage(next?Math.min(currentPdf.numPages,pdfPage+1):Math.max(1,pdfPage-1));
-      addActivity('Presentation swipe',next?'Next slide':'Previous slide');showToast(next?'➡️ Next slide!':'⬅️ Previous slide!');presentationSwipeAt=Date.now();presentationSwipeX=x;
-    }
-  }else presentationSwipeX=null;
-  // V-sign is reserved for horizontal navigation only.
-  if(gesture === "victory" && !presentationGestureMode) {
-    if(previousVSignX === null) {
-      previousVSignX=lm[9].x; previousVSignY=lm[9].y;
-    } else if(Date.now()-lastVSignActionAt>500) {
-      const dx=previousVSignX-lm[9].x; // camera preview is mirrored
-      const dy=lm[9].y-previousVSignY;
-      if(Math.abs(dx)>0.12 && Math.abs(dx)>Math.abs(dy)*1.2) {
-        const direction=dx>0?"Right":"Left";
-        if(currentPdf) renderPdfPage(direction==="Right"?Math.min(currentPdf.numPages,pdfPage+1):Math.max(1,pdfPage-1));
-        else if(files.length) selectFile(Math.max(0,Math.min(files.length-1,selectedIndex+(direction==="Right"?1:-1))));
-        addActivity("Gesture swipe",direction);
-        $("gestureStatus").textContent=`V-sign swipe ${direction.toLowerCase()}.`;
-        lastVSignActionAt=Date.now(); previousVSignX=lm[9].x; previousVSignY=lm[9].y;
-      }
-    }
-  } else {
-    previousVSignX=null; previousVSignY=null;
+  if (!landmarker || !cameraStream) return;
+  const v = $("camera"); if (!v.videoWidth || v.currentTime === lastVideoTime) return; lastVideoTime = v.currentTime;
+  let src = v, crop = { x0: 0, y0: 0, cw: 1, ch: 1 };
+  if (boost > 1) {                                   // digital zoom: crop around the hand so far-away hands look bigger
+    const vw = v.videoWidth, vh = v.videoHeight, cw = vw / boost, ch = vh / boost;
+    const x0 = clamp(focus.x * vw - cw / 2, 0, vw - cw), y0 = clamp(focus.y * vh - ch / 2, 0, vh - ch);
+    cropCanvas.width = Math.round(cw); cropCanvas.height = Math.round(ch);
+    cropCanvas.getContext("2d").drawImage(v, x0, y0, cw, ch, 0, 0, cropCanvas.width, cropCanvas.height);
+    src = cropCanvas; crop = { x0: x0 / vw, y0: y0 / vh, cw: cw / vw, ch: ch / vh };
   }
-  // Pointing is reserved for the virtual cursor; it no longer scrolls the page.
-  if(gesture === "point") {
-    if(files.length){const index=Math.min(files.length-1,Math.max(0,Math.floor(lm[8].y*files.length)));}
-    if(previousFingerX === null) { previousFingerX=lm[8].x; previousFingerY=lm[8].y; }
-  } else {
-    previousFingerX=null; previousFingerY=null;
+  const res = landmarker.detectForVideo(src, performance.now());
+  const meter = $("distanceMeter");
+  if (!res.landmarks?.length) {
+    clearHand(); trail = []; cand = ""; stable = ""; $("gestureOverlay").textContent = gestureEnabled ? "Show your hand…" : "No hand detected";
+    meter.textContent = "Hand size: —"; meter.className = "distance-meter";
+    if (++missFrames > 12) { focus.x = .5; focus.y = .5; }
+    $("virtualCursor").hidden = true; $("laser").hidden = true; return;
   }
-  if(gesture!==lastGesture){lastGesture=gesture;gestureSince=Date.now();lastPinch=false;lastTriggeredGesture="";return;}
-  if(Date.now()-gestureSince<550 || Date.now()-lastActionAt<1050 || gesture===lastTriggeredGesture) return;
-  if(gesture==="open") {
-    $("gestureStatus").textContent="Gesture mode active. Point to move the in-app cursor; pinch to click.";lastActionAt=Date.now();
-  } else if(gesture==="point") {
-    if(files.length){const index=Math.min(files.length-1,Math.max(0,Math.floor(lm[8].y*files.length)));selectFile(index);}
-    $("gestureStatus").textContent="Virtual cursor tracking your index finger.";lastActionAt=Date.now();
-  } else if(gesture==="pinch" && !lastPinch) {
-    const el=document.elementFromPoint((1-lm[8].x)*window.innerWidth,lm[8].y*window.innerHeight);
-    const target=el?.closest("button");
-    if(target&&!target.disabled)target.click();else if(files.length)selectFile(Math.min(files.length-1,Math.max(0,Math.floor(lm[8].y*files.length))));
-    addActivity("Gesture click","Pinch interaction");lastActionAt=Date.now();
-  } else if(gesture==="thumbsUp") {
-    window.scrollBy({top:-Math.max(360,Math.round(window.innerHeight*0.65)),behavior:"smooth"});
-    $("gestureStatus").textContent="Thumbs up: scrolling up.";
-    addActivity("Gesture scroll","Up");lastActionAt=Date.now();
-  } else if(gesture==="thumbsDown") {
-    window.scrollBy({top:Math.max(360,Math.round(window.innerHeight*0.65)),behavior:"smooth"});
-    $("gestureStatus").textContent="Thumbs down: scrolling down.";
-    addActivity("Gesture scroll","Down");lastActionAt=Date.now();
-  } else if(gesture==="fist" && selectedIndex>=0) {if(folderLoaded)sendFolderArchive();else sendSelected();lastActionAt=Date.now();}
-  else if(gesture==="three" && currentPdf) {renderPdfPage(Math.max(1,pdfPage-1));addActivity("Gesture slide","Previous slide");lastActionAt=Date.now();}
-  lastPinch=gesture==="pinch";
-  lastTriggeredGesture=gesture;
+  missFrames = 0;
+  const raw = res.landmarks[0], lm = raw.map(p => ({ x: crop.x0 + p.x * crop.cw, y: crop.y0 + p.y * crop.ch }));
+  focus.x += (lm[9].x - focus.x) * .35; focus.y += (lm[9].y - focus.y) * .35;
+  drawHand(lm);
+  const xs = raw.map(p => p.x), ys = raw.map(p => p.y), size = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+  const q = size >= .22 ? ["good", "good"] : size >= .13 ? ["OK", ""] : ["too small — raise Distance boost or move closer", "small"];
+  meter.textContent = `Hand size: ${q[0]}`; meter.className = "distance-meter " + q[1];
+  const g = classify(raw), now = Date.now();
+  $("gestureOverlay").textContent = `Detected: ${g}`;
+  candN = g === cand ? candN + 1 : 1; cand = g;
+  if (candN >= 3 && g !== stable) { stable = g; stableSince = now; firedHold = false; }
+  if (!gestureEnabled) return;
+
+  // cursor / laser (index finger). x is mirrored so it matches the preview.
+  const px = 1 - lm[8].x, py = lm[8].y;
+  cursorPos.x += (px - cursorPos.x) * .5; cursorPos.y += (py - cursorPos.y) * .5;
+  const cur = $("virtualCursor"), laser = $("laser");
+  const showPointer = g === "point" || g === "pinch";
+  if (presenting && g === "point" && !$("presentation").hidden) {
+    const r = $("stage").getBoundingClientRect(), sr = r.width ? r : { left: 0, top: 0, width: innerWidth, height: innerHeight };
+    laser.hidden = false; laser.style.left = clamp(cursorPos.x, 0, 1) * sr.width + "px"; laser.style.top = clamp(cursorPos.y, 0, 1) * sr.height + "px"; cur.hidden = true;
+  } else {
+    laser.hidden = true; cur.hidden = !showPointer;
+    cur.style.left = clamp(cursorPos.x, 0, 1) * innerWidth + "px"; cur.style.top = clamp(cursorPos.y, 0, 1) * innerHeight + "px";
+  }
+
+  // swipes (hand centre moved ≥ 18% of the frame within 0.7 s)
+  trail.push({ t: now, x: lm[9].x }); trail = trail.filter(p => now - p.t < 700);
+  const openish = fingersUp(raw).filter(Boolean).length >= 3 && g !== "pinch";
+  const swipeAllowed = now - lastSwipe > settings.cooldown;
+  if (swipeAllowed && trail.length > 3 && ((presenting && openish) || g === "victory")) {
+    const dx = trail[0].x - lm[9].x;                // raw camera x decreases when you move to YOUR right
+    if (Math.abs(dx) > .18) { lastSwipe = now; trail = []; navigate(dx > 0 ? 1 : -1, g === "victory" ? "V-sign swipe" : "Palm swipe"); }
+  }
+  if (!(presenting && openish) && g !== "victory") trail = [];
+
+  if (g === "pinch" && stable === "pinch" && now - lastClick > 800) {
+    lastClick = now; const el = document.elementFromPoint(cursorPos.x * innerWidth, cursorPos.y * innerHeight)?.closest("button,a,summary,label,select,input");
+    if (el && !el.disabled) { el.click(); addActivity("gesture", "Gesture click", el.textContent.trim().slice(0, 30)); }
+  }
+  if ((stable === "thumbsUp" || stable === "thumbsDown") && now - stableSince > 300 && now - lastScroll > 700) {
+    lastScroll = now; scrollBy({ top: (stable === "thumbsUp" ? -1 : 1) * Math.round(innerHeight * .5), behavior: "smooth" });
+    $("gestureStatus").textContent = stable === "thumbsUp" ? "Scrolling up" : "Scrolling down";
+  }
+  if (stable === "fist" && !firedHold && now - stableSince > 1500) {
+    firedHold = true; if (selectedIndex >= 0) { addActivity("gesture", "Gesture send", "Fist held"); sendSelected(); }
+  }
+}
+/* dir: +1 = next / right, -1 = previous / left */
+function navigate(dir, how) {
+  const presView = !$("presentation").hidden;
+  if (currentPdf && (presenting || presView)) { renderPdfPage(pdfPage + dir); stageToast(dir > 0 ? "Next ▶" : "◀ Previous"); }
+  else if (files.length) selectFile(clamp(selectedIndex + dir, 0, files.length - 1));
+  addActivity("gesture", how, dir > 0 ? "Right / next" : "Left / previous");
 }
 
-window.addEventListener("beforeunload",()=>{if(cameraStream)cameraStream.getTracks().forEach(t=>t.stop());});
-
-
-// ---------- Extended project controls ----------
-let currentPdf=null, pdfPage=1, pdfModule=null, mediaObjectUrl=null, qrScanStream=null;
-async function ensurePdf(){ if(!pdfModule) pdfModule=await import("https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.4.168/pdf.min.mjs"); pdfModule.GlobalWorkerOptions.workerSrc="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.4.168/pdf.worker.min.mjs"; return pdfModule; }
-async function renderPdfPage(page){
-  if(!currentPdf)return; pdfPage=Math.max(1,Math.min(currentPdf.numPages,page));
-  const p=await currentPdf.getPage(pdfPage), viewport=p.getViewport({scale:1.25});
-  const canvas=$("pdfCanvas"),ctx=canvas.getContext("2d");
-  canvas.width=viewport.width;canvas.height=viewport.height;
-  await p.render({canvasContext:ctx,viewport}).promise;
-  $("slideCount").textContent=`Slide ${pdfPage} / ${currentPdf.numPages}`;
-  $("prevSlideBtn").disabled=pdfPage<=1;$("nextSlideBtn").disabled=pdfPage>=currentPdf.numPages;
+/* ---------- Presentation (PDF) ---------- */
+let currentPdf = null, pdfPage = 1, pdfjs = null, rendering = false, queuedPage = null;
+function stageToast(msg) { const t = $("stageToast"); t.textContent = msg; t.hidden = false; clearTimeout(stageToast.t); stageToast.t = setTimeout(() => t.hidden = true, 900); }
+async function renderPdfPage(n) {
+  if (!currentPdf) return; n = clamp(n, 1, currentPdf.numPages);
+  if (rendering) { queuedPage = n; return; }
+  rendering = true; pdfPage = n;
+  try {
+    const page = await currentPdf.getPage(n), base = page.getViewport({ scale: 1 }), stage = $("stage"), fs = document.fullscreenElement === stage;
+    const maxW = fs ? innerWidth : Math.max(300, stage.clientWidth || 800), maxH = fs ? innerHeight : innerHeight * .7;
+    const fit = Math.min(maxW / base.width, maxH / base.height), dpr = Math.min(devicePixelRatio || 1, 2);
+    const vp = page.getViewport({ scale: fit * dpr }), c = $("pdfCanvas");
+    c.width = Math.round(vp.width); c.height = Math.round(vp.height); c.style.width = Math.round(vp.width / dpr) + "px"; c.style.height = Math.round(vp.height / dpr) + "px";
+    await page.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise;
+    $("slideCount").textContent = `Slide ${n} / ${currentPdf.numPages}`;
+    $("prevSlideBtn").disabled = n <= 1; $("nextSlideBtn").disabled = n >= currentPdf.numPages;
+  } finally { rendering = false; if (queuedPage && queuedPage !== pdfPage) { const q = queuedPage; queuedPage = null; renderPdfPage(q); } else queuedPage = null; }
 }
-$("openPdfBtn")?.addEventListener("click",()=>$("pdfInput").click());
-$("pdfInput")?.addEventListener("change",async e=>{
-  const file=e.target.files?.[0];if(!file)return;
-  try{const pdfjs=await ensurePdf();currentPdf=await pdfjs.getDocument({data:await file.arrayBuffer()}).promise;await renderPdfPage(1);addActivity("Presentation opened",file.name);}
-  catch(err){console.error(err);setStatus("Could not open this PDF presentation.");}
+on("openPdfBtn", "click", () => $("pdfInput").click());
+on("pdfInput", "change", async e => {
+  const f = e.target.files?.[0]; if (!f) return;
+  try {
+    pdfjs ||= await import("/vendor/pdfjs/pdf.min.mjs"); pdfjs.GlobalWorkerOptions.workerSrc = "/vendor/pdfjs/pdf.worker.min.mjs";
+    currentPdf?.destroy?.(); currentPdf = await pdfjs.getDocument({ data: await f.arrayBuffer(), isEvalSupported: false }).promise;
+    $("fullscreenBtn").disabled = false; await renderPdfPage(1); addActivity("", "Presentation opened", f.name); showToast("Presentation ready");
+  } catch (err) { console.error(err); setStatus("Could not open this PDF."); showToast("Could not open this PDF"); }
+  e.target.value = "";
 });
-$("prevSlideBtn")?.addEventListener("click",()=>renderPdfPage(pdfPage-1));
-$("nextSlideBtn")?.addEventListener("click",()=>renderPdfPage(pdfPage+1));
-document.addEventListener("keydown",e=>{if(e.key==="ArrowRight"&&currentPdf)renderPdfPage(pdfPage+1);if(e.key==="ArrowLeft"&&currentPdf)renderPdfPage(pdfPage-1);});
-
-$("openMediaBtn")?.addEventListener("click",()=>$("mediaInput").click());
-$("mediaInput")?.addEventListener("change",e=>{
-  const f=e.target.files?.[0];if(!f)return;
-  if(mediaObjectUrl)URL.revokeObjectURL(mediaObjectUrl);
-  mediaObjectUrl=URL.createObjectURL(f);$("mediaPlayer").src=mediaObjectUrl;
-  $("mediaPlayer").load();addActivity("Media opened",f.name);
-});
-$("mediaPlayBtn")?.addEventListener("click",()=>{const m=$("mediaPlayer");if(m.paused)m.play().catch(()=>{});else m.pause();});
-$("volumeDownBtn")?.addEventListener("click",()=>{$("mediaPlayer").volume=Math.max(0,$("mediaPlayer").volume-.1);});
-$("volumeUpBtn")?.addEventListener("click",()=>{$("mediaPlayer").volume=Math.min(1,$("mediaPlayer").volume+.1);});
-
-$("createRoomBtn")?.addEventListener("click",()=>{
-  const code="HCI"+Math.random().toString(36).slice(2,7).toUpperCase();
-  $("roomCode").value=code;setStatus("Room code generated. Share it with the other device and join.");addActivity("Room code created",code);
-});
-$("showQrBtn")?.addEventListener("click",()=>{
-  const code=$("roomCode").value.trim().toUpperCase();
-  if(!code){setStatus("Generate or enter a room code first.");return;}
-  const box=$("qrBox");
-  if(!box)return;
-  box.hidden=false;
-  box.replaceChildren();
-  const image=document.createElement("img");
-  image.alt="QR code for room "+code;
-  image.width=240;
-  image.height=240;
-  image.style.display="block";
-  image.style.maxWidth="100%";
-  image.style.height="auto";
-  image.onload=()=>setStatus("QR code ready. Scan it from the other device to join room "+code+".");
-  image.onerror=()=>{
-    box.textContent="QR generation failed. You can still join using the room code: "+code;
-    setStatus("Could not generate QR code. Please use the room code.");
-  };
-  image.src="/api/qr?text="+encodeURIComponent(code);
-  box.append(image);
-});
-$("scanQrBtn")?.addEventListener("click",async()=>{
-  if(!("BarcodeDetector" in window)){setStatus("QR scanning is not supported by this browser. Enter the room code manually.");return;}
-  try{
-    const video=$("qrCamera");qrScanStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment"}});
-    video.srcObject=qrScanStream;video.hidden=false;await video.play();
-    const detector=new BarcodeDetector({formats:["qr_code"]});
-    const scan=async()=>{if(!qrScanStream)return;try{const codes=await detector.detect(video);if(codes.length){$("roomCode").value=codes[0].rawValue.trim().toUpperCase();qrScanStream.getTracks().forEach(t=>t.stop());qrScanStream=null;video.hidden=true;setStatus("QR scanned. Press Join room.");return;}}catch{}requestAnimationFrame(scan);};
-    scan();
-  }catch(err){setStatus("Could not start QR scanner. Check camera permission.");}
+on("prevSlideBtn", "click", () => renderPdfPage(pdfPage - 1));
+on("nextSlideBtn", "click", () => renderPdfPage(pdfPage + 1));
+on("fullscreenBtn", "click", () => document.fullscreenElement ? document.exitFullscreen() : $("stage").requestFullscreen?.());
+document.addEventListener("fullscreenchange", () => currentPdf && renderPdfPage(pdfPage));
+document.addEventListener("keydown", e => {
+  if (/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName || "")) return;
+  if ($("presentation").hidden && !document.fullscreenElement) return;
+  if (e.key === "ArrowRight" || e.key === "PageDown") renderPdfPage(pdfPage + 1);
+  else if (e.key === "ArrowLeft" || e.key === "PageUp") renderPdfPage(pdfPage - 1);
+  else if (e.key.toLowerCase() === "f" && currentPdf) $("fullscreenBtn").click();
 });
 
-// Folder transfer: package selected folder files into one ZIP so the receiver gets one intact archive.
-async function sendFolderArchive(){
-  if(!files.length){setStatus("Choose a folder first.");return;}
-  if(![...peers.values()].some(p=>p.channel?.readyState==="open")){setStatus("Join a room and wait for a connected receiving device before sending the folder.");return;}
-  try{
-    setStatus("Preparing folder archive…");
-    const sourceFiles=folderFiles.length?folderFiles:files;
-    const {default:JSZip}=await import("https://cdn.jsdelivr.net/npm/jszip@3.10.1/+esm");
-    const zip=new JSZip();
-    for(const f of sourceFiles)zip.file(f.webkitRelativePath||f.name,f);
-    const blob=await zip.generateAsync({type:"blob",compression:"DEFLATE",compressionOptions:{level:4}});
-    const archive=new File([blob],`shared-folder-${Date.now()}.zip`,{type:"application/zip"});
-    files.push(archive);selectedIndex=files.length-1;renderFiles();
-    await sendSelected();addActivity("Folder archived",`${sourceFiles.length} files packaged as ZIP`);
-    folderLoaded=false; folderFiles=[];
-  }catch(err){console.error(err);setStatus("Could not create folder ZIP. Try selecting the folder again.");}
+/* ---------- Media ---------- */
+let mediaUrl = null;
+on("openMediaBtn", "click", () => $("mediaInput").click());
+on("mediaInput", "change", e => { const f = e.target.files?.[0]; if (!f) return; if (mediaUrl) URL.revokeObjectURL(mediaUrl); mediaUrl = URL.createObjectURL(f); $("mediaPlayer").src = mediaUrl; addActivity("", "Media opened", f.name); });
+on("mediaPlayBtn", "click", () => { const m = $("mediaPlayer"); m.paused ? m.play().catch(() => {}) : m.pause(); });
+on("volumeDownBtn", "click", () => { $("mediaPlayer").volume = clamp($("mediaPlayer").volume - .1, 0, 1); });
+on("volumeUpBtn", "click", () => { $("mediaPlayer").volume = clamp($("mediaPlayer").volume + .1, 0, 1); });
+
+/* ---------- Voice ---------- */
+let recognition = null, voiceActive = false;
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (SR) {
+  recognition = new SR(); recognition.continuous = true; recognition.interimResults = false; recognition.lang = "en-US";
+  recognition.onresult = e => { const t = e.results[e.results.length - 1][0].transcript.toLowerCase().trim(); $("voiceTranscript").textContent = t; handleVoice(t); };
+  recognition.onerror = e => { $("voiceStatus").textContent = "Voice error"; setStatus("Voice recognition: " + e.error); };
+  recognition.onend = () => { if (voiceActive) try { recognition.start(); } catch {} };
 }
-$("sendFolderBtn")?.addEventListener("click",sendFolderArchive);
-function updateFolderSendButton(){const b=$("sendFolderBtn");if(b)b.disabled=!files.length||peers.size===0||![...peers.values()].some(p=>p.channel?.readyState==="open");}
-const _updatePeers=updatePeers;
-updatePeers=function(){_updatePeers();updateFolderSendButton();};
-updateFolderSendButton();
-
-// Voice commands (Web Speech API availability depends on browser).
-let recognition=null, voiceActive=false;
-const SpeechRecognition=window.SpeechRecognition||window.webkitSpeechRecognition;
-if(SpeechRecognition){
-  recognition=new SpeechRecognition();recognition.continuous=true;recognition.interimResults=false;recognition.lang="en-US";
-  recognition.onresult=e=>{const text=e.results[e.results.length-1][0].transcript.toLowerCase().trim();$("voiceTranscript").textContent=text;handleVoiceCommand(text);};
-  recognition.onerror=e=>{$("voiceStatus").textContent="Voice error";setStatus(`Voice recognition: ${e.error}`);};
-  recognition.onend=()=>{if(voiceActive)try{recognition.start();}catch{}};
+function handleVoice(t) {
+  addActivity("voice", "Voice command", t);
+  if (t.includes("next slide")) renderPdfPage(pdfPage + 1);
+  else if (t.includes("previous slide") || t.includes("back slide")) renderPdfPage(pdfPage - 1);
+  else if (t.includes("scroll down")) scrollBy({ top: 500, behavior: "smooth" });
+  else if (t.includes("scroll up")) scrollBy({ top: -500, behavior: "smooth" });
+  else if (t.includes("pause")) $("mediaPlayer").pause();
+  else if (t.includes("play")) $("mediaPlayer").play().catch(() => {});
+  else if (t.includes("volume up")) $("volumeUpBtn").click();
+  else if (t.includes("volume down")) $("volumeDownBtn").click();
+  else if (t.includes("send file")) sendSelected();
+  else if (t.includes("open presentation")) { showView("presentation"); $("openPdfBtn").click(); }
 }
-function handleVoiceCommand(text){
-  addActivity("Voice command",text);
-  if(text.includes("next slide")){if(currentPdf)renderPdfPage(pdfPage+1);}
-  else if(text.includes("previous slide")||text.includes("back slide")){if(currentPdf)renderPdfPage(pdfPage-1);}
-  else if(text.includes("scroll down"))window.scrollBy({top:500,behavior:"smooth"});
-  else if(text.includes("scroll up"))window.scrollBy({top:-500,behavior:"smooth"});
-  else if(text.includes("play"))$("mediaPlayer").play().catch(()=>{});
-  else if(text.includes("pause"))$("mediaPlayer").pause();
-  else if(text.includes("volume up"))$("mediaPlayer").volume=Math.min(1,$("mediaPlayer").volume+.1);
-  else if(text.includes("volume down"))$("mediaPlayer").volume=Math.max(0,$("mediaPlayer").volume-.1);
-  else if(text.includes("send folder"))sendFolderArchive();
-  else if(text.includes("send file"))sendSelected();
-  else if(text.startsWith("join room ")){const code=text.replace("join room ","").toUpperCase();$("roomCode").value=code;room=code;socket.emit("join-room",code);}
-  else if(text.includes("leave room"))$("leaveBtn").click();
-  else if(text.includes("open presentation"))$("openPdfBtn").click();
-  else if(text.includes("open media"))$("openMediaBtn").click();
-}
-$("voiceBtn")?.addEventListener("click",()=>{
-  if(!recognition){setStatus("Voice recognition is unavailable in this browser. Try a supported Chromium browser.");return;}
-  voiceActive=!voiceActive;
-  if(voiceActive){try{recognition.start();}catch{}$("voiceBtn").textContent="Stop voice commands";$("voiceStatus").textContent="Listening";$("voiceStatus").classList.add("live");}
-  else{recognition.stop();$("voiceBtn").textContent="Start voice commands";$("voiceStatus").textContent="Off";$("voiceStatus").classList.remove("live");}
+function stopVoice() { voiceActive = false; try { recognition?.stop(); } catch {} $("voiceBtn").textContent = "Start voice commands"; $("voiceStatus").textContent = "Off"; $("voiceStatus").classList.remove("live"); }
+on("voiceBtn", "click", () => {
+  if (!recognition) { showToast("Voice recognition is not supported in this browser"); setStatus("Voice recognition needs Chrome or Edge."); return; }
+  if (voiceActive) return stopVoice();
+  voiceActive = true; try { recognition.start(); } catch {}
+  $("voiceBtn").textContent = "Stop voice commands"; $("voiceStatus").textContent = "Listening"; $("voiceStatus").classList.add("live");
 });
 
-// Keep camera detection timer singular across camera start/stop cycles.
-
-// Workspace navigation, room-entry transition and friendly status feedback.
-function showToast(message){const old=document.querySelector('.toast-message');if(old)old.remove();const el=document.createElement('div');el.className='toast-message';el.textContent=message;document.body.append(el);setTimeout(()=>el.remove(),2800);}
-function enterWorkspace(){ $('entryScreen').hidden=true; $('appWorkspace').hidden=false; showSection('dashboardSection'); showToast('Thank you for joining Gesture HCI! 💜'); }
-function showSection(id){
-  const camera=$('cameraSection'), voice=$('voiceSection');
-  if(camera && camera.parentElement!==$('workspace-content')) $('workspace-content').append(camera);
-  if(voice && voice.parentElement!==$('workspace-content')) $('workspace-content').append(voice);
-  document.querySelectorAll('.workspace-content>.nav-section').forEach(el=>el.hidden=el.id!==id);
-  document.querySelectorAll('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.target===id));
-  // Media controls are presented alongside the PDF tools in the presentation area.
-  if(id==='presentationSection') $('presentationSection').hidden=false;
+/* ---------- Settings, privacy actions ---------- */
+$("setCooldown").value = String(settings.cooldown); $("setAutoStop").checked = settings.autoStop; $("setSkeleton").checked = settings.skeleton; $("setMaxSize").value = String(settings.maxSize);
+on("setCooldown", "change", e => { settings.cooldown = Number(e.target.value); saveSettings(); });
+on("setAutoStop", "change", e => { settings.autoStop = e.target.checked; saveSettings(); });
+on("setSkeleton", "change", e => { settings.skeleton = e.target.checked; saveSettings(); if (!settings.skeleton) clearHand(); });
+on("setMaxSize", "change", e => { settings.maxSize = Number(e.target.value); saveSettings(); });
+document.addEventListener("visibilitychange", () => { if (document.hidden && settings.autoStop && cameraStream) { stopCamera(); showToast("Camera stopped because the tab was hidden"); } });
+function clearData() {
+  files = []; folderFiles = []; selectedIndex = -1; renderFiles();
+  downloadUrls.splice(0).forEach(u => URL.revokeObjectURL(u)); receiveState.clear(); approved.clear();
+  $("activityList").innerHTML = ""; const e = document.createElement("div"); e.className = "activity-empty"; e.textContent = "Cleared."; $("activityList").append(e);
+  for (const k in counts) { counts[k] = 0; $(k + "Metric").textContent = 0; } $("transferCount").textContent = "No activity yet";
 }
-document.querySelectorAll('.nav-item').forEach(btn=>btn.addEventListener('click',()=>showSection(btn.dataset.target)));
-$('entryJoinBtn')?.addEventListener('click',()=>{const code=$('entryRoomCode').value.trim().toUpperCase();if(!code){$('entryHint').textContent='Please enter a room code first.';return;} $('roomCode').value=code;$('joinBtn').click();});
-$('entryCreateBtn')?.addEventListener('click',()=>{$('createRoomBtn').click();$('entryRoomCode').value=$('roomCode').value;});
-$('entryRoomCode')?.addEventListener('keydown',e=>{if(e.key==='Enter')$('entryJoinBtn').click();});
-$('leaveSessionBtn')?.addEventListener('click',()=>{$('leaveBtn').click();$('appWorkspace').hidden=true;$('entryScreen').hidden=false;showToast('Thank you for using Gesture HCI! See you again! 👋');});
-// When the server confirms the room join, reveal the workspace.
-const priorRoomJoined=socket.listeners('room-joined')[0];
-if(priorRoomJoined){socket.off('room-joined',priorRoomJoined);socket.on('room-joined',async data=>{await priorRoomJoined(data);enterWorkspace();});}
+on("clearDataBtn", "click", () => { clearData(); showToast("Activity and files cleared"); });
+on("leaveSessionBtn", "click", () => {
+  stopCamera(); stopVoice(); stopQr(); leaveRoom(); clearData();
+  if (mediaUrl) { URL.revokeObjectURL(mediaUrl); mediaUrl = null; $("mediaPlayer").removeAttribute("src"); }
+  $("appWorkspace").hidden = true; $("entryScreen").hidden = false; history.replaceState(null, "", location.pathname);
+  showToast("Session ended. Camera and microphone are off 👋");
+});
+window.addEventListener("beforeunload", () => { cameraStream?.getTracks().forEach(t => t.stop()); qrStream?.getTracks().forEach(t => t.stop()); });
 
-let presentationGestureMode=false;let presentationSwipeX=null;let presentationSwipeAt=0;
-$('presentationModeBtn')?.addEventListener('click',()=>{presentationGestureMode=!presentationGestureMode;$('presentationModeBtn').textContent=presentationGestureMode?'Disable presentation gestures':'Enable presentation gestures';$('presentationModeStatus').textContent=presentationGestureMode?'On — move right/left':'Off';showToast(presentationGestureMode?'Presentation gesture mode enabled':'Presentation gesture mode disabled');});
-
-const handConnections=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
-function clearHandLandmarks(){const c=$('handCanvas');if(!c)return;const x=c.getContext('2d');x.clearRect(0,0,c.width,c.height);}
-function drawHandLandmarks(points){const c=$('handCanvas'),v=$('camera');if(!c||!v.videoWidth)return;const w=c.clientWidth,h=c.clientHeight;if(c.width!==w*devicePixelRatio||c.height!==h*devicePixelRatio){c.width=w*devicePixelRatio;c.height=h*devicePixelRatio;}const ctx=c.getContext('2d');ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);ctx.clearRect(0,0,w,h);const sx=w,sy=h;ctx.lineWidth=3;ctx.lineCap='round';ctx.strokeStyle='#5ce8f2';for(const [a,b] of handConnections){ctx.beginPath();ctx.moveTo((1-points[a].x)*sx,points[a].y*sy);ctx.lineTo((1-points[b].x)*sx,points[b].y*sy);ctx.stroke();}points.forEach((p,i)=>{ctx.beginPath();ctx.arc((1-p.x)*sx,p.y*sy,i===0?4:3.5,0,Math.PI*2);ctx.fillStyle=i===4?'#ff75cf':i===8?'#a996ff':'#8af7de';ctx.fill();ctx.strokeStyle='#10162a';ctx.lineWidth=1;ctx.stroke();});}
+/* ---------- Boot ---------- */
+renderFiles(); updatePeers(); updateLockUi();
+const joinParam = /#join=([A-Za-z0-9-]+)/.exec(location.hash);
+if (joinParam) { $("entryRoomCode").value = cleanCode(joinParam[1]); $("entryHint").textContent = "Room code filled in from the link. Press Join room."; history.replaceState(null, "", location.pathname); }
+else if (VIEWS.includes(location.hash.slice(1)) && location.hash.slice(1) === "help") enterWorkspace("help");
