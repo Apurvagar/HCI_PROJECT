@@ -2,7 +2,7 @@
    so a failure in one feature can never break navigation or the rest of the app. */
 "use strict";
 const $ = id => document.getElementById(id);
-const getCameraVideo = () => document.querySelector("#camera video#cameraVideo") || document.querySelector("#camera video");
+const getCameraVideo = () => document.getElementById("cameraVideo");
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const on = (id, ev, fn) => { const el = $(id); if (el) el.addEventListener(ev, fn); };
