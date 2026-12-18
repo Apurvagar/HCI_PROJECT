@@ -375,8 +375,11 @@ function classify(lm) {
 async function startCamera() {
   try {
     $("gestureStatus").textContent = "Starting camera…";
+    if (!navigator.mediaDevices?.getUserMedia) {
+      throw new Error("Camera access is unavailable. Open Gesture HCI using HTTPS (or localhost) in a supported browser.");
+    }
     cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
-    const v = $("camera"); v.srcObject = cameraStream; $("cameraPlaceholder").hidden = true; await v.play();
+    const v = $("cameraVideo"); v.srcObject = cameraStream; $("cameraPlaceholder").hidden = true; await v.play();
     $("camIndicator").hidden = false; $("cameraBtn").textContent = "Stop camera";
     $("gestureStatus").textContent = "Loading hand tracking model (first time needs internet)…";
     const vision = await import("/vendor/mediapipe/vision_bundle.mjs");
@@ -391,7 +394,7 @@ async function startCamera() {
     clearInterval(detectTimer); detectTimer = setInterval(safe(detectGesture), 66);
   } catch (e) {
     console.error(e); stopCamera();
-    $("gestureStatus").textContent = "Camera or hand tracking could not start. Allow camera access (HTTPS or localhost required) and check your internet for the model download.";
+    $("gestureStatus").textContent = `Camera could not start: ${e?.message || "unknown error"}. Allow camera access; HTTPS or localhost is required. Check your internet for the hand-tracking model.`;
     showToast("Could not start camera");
   }
 }
@@ -399,7 +402,7 @@ function stopCamera() {
   cameraStream?.getTracks().forEach(t => t.stop()); cameraStream = null;
   try { landmarker?.close?.(); } catch {} landmarker = null;
   clearInterval(detectTimer); detectTimer = null; gestureEnabled = false; presenting = false;
-  $("camera").srcObject = null; $("cameraPlaceholder").hidden = false; $("camIndicator").hidden = true; $("distanceMeter").hidden = true;
+  $("cameraVideo").srcObject = null; $("cameraPlaceholder").hidden = false; $("camIndicator").hidden = true; $("distanceMeter").hidden = true;
   $("cameraBtn").textContent = "Start camera"; $("gestureBtn").textContent = "Enable gestures"; $("gestureBtn").disabled = true;
   $("gestureBadge").textContent = "Off"; $("gestureBadge").classList.remove("live");
   $("presentationModeBtn").textContent = "Start presenting with gestures"; $("presentationModeStatus").textContent = "Gestures off"; $("presentationModeStatus").classList.remove("live");
@@ -426,7 +429,7 @@ on("presentationModeBtn", "click", async () => {
 });
 function clearHand() { const c = $("handCanvas"), x = c.getContext("2d"); if (x) x.clearRect(0, 0, c.width, c.height); }
 function coverMap() {
-  const c = $("handCanvas"), v = $("camera"), w = c.clientWidth, h = c.clientHeight, vw = v.videoWidth, vh = v.videoHeight;
+  const c = $("handCanvas"), v = $("cameraVideo"), w = c.clientWidth, h = c.clientHeight, vw = v.videoWidth, vh = v.videoHeight;
   const s = Math.max(w / vw, h / vh), ox = (w - vw * s) / 2, oy = (h - vh * s) / 2;
   return p => ({ x: w - (p.x * vw * s + ox), y: p.y * vh * s + oy });   // mirrored like the preview
 }
@@ -444,7 +447,7 @@ function drawHand(pts) {
 let cand = "", candN = 0, stable = "", stableSince = 0, firedHold = false, lastScroll = 0, lastClick = 0, lastSwipe = 0, trail = [], cursorPos = { x: .5, y: .5 };
 function detectGesture() {
   if (!landmarker || !cameraStream) return;
-  const v = $("camera"); if (!v.videoWidth || v.currentTime === lastVideoTime) return; lastVideoTime = v.currentTime;
+  const v = $("cameraVideo"); if (!v.videoWidth || v.currentTime === lastVideoTime) return; lastVideoTime = v.currentTime;
   let src = v, crop = { x0: 0, y0: 0, cw: 1, ch: 1 };
   if (boost > 1) {                                   // digital zoom: crop around the hand so far-away hands look bigger
     const vw = v.videoWidth, vh = v.videoHeight, cw = vw / boost, ch = vh / boost;
