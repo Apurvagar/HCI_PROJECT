@@ -140,3 +140,6 @@ footer{padding:24px 0 6px;color:var(--muted);font-size:13px;text-align:center}
   .gesture-guide{grid-template-columns:1fr}.dashboard-metrics{grid-template-columns:repeat(2,1fr)}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+.nav-item.unread{position:relative}
+.nav-item.unread::after{content:"";position:absolute;top:9px;right:10px;width:9px;height:9px;border-radius:50%;background:#ff75cf;box-shadow:0 0 0 3px rgba(255,117,207,.25)}

@@ -13,33 +13,55 @@ try { Object.assign(settings, JSON.parse(localStorage.getItem("ghci-settings") |
 function saveSettings() { try { localStorage.setItem("ghci-settings", JSON.stringify(settings)); } catch {} }
 
 /* ---------- UI helpers ---------- */
-function showToast(msg) {
+function showToast(msg, ms = 2800) {
   document.querySelector(".toast-message")?.remove();
   const el = document.createElement("div"); el.className = "toast-message"; el.setAttribute("role", "status"); el.textContent = msg;
-  document.body.append(el); setTimeout(() => el.remove(), 2800);
+  document.body.append(el); setTimeout(() => el.remove(), ms);
 }
 function setStatus(m) { const el = $("statusText"); if (el) el.textContent = m; }
 function setBadge(m, live) { const b = $("connectionBadge"); b.textContent = m; b.classList.toggle("live", !!live); }
 function prettySize(n) { return n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`; }
 const counts = { sent: 0, received: 0, gesture: 0, voice: 0 };
+const ACTIVITY_LISTS = ["activityList", "filesActivityList"];   // Dashboard + Files view show the same activity
+let currentView = "dashboard";
 function addActivity(kind, title, detail, node) {
   if (kind in counts) { counts[kind]++; const m = $(kind + "Metric"); if (m) m.textContent = counts[kind]; }
-  const list = $("activityList"); list.querySelector(".activity-empty")?.remove();
-  const row = document.createElement("div"); row.className = "activity-item";
-  const a = document.createElement("span"); a.textContent = title;
-  const b = document.createElement("small"); if (node) b.append(node); else b.textContent = detail || "";
-  row.append(a, b); list.prepend(row);
-  while (list.children.length > 60) list.lastChild.remove();
-  $("transferCount").textContent = `${list.children.length} item(s)`;
+  for (const id of ACTIVITY_LISTS) {
+    const list = $(id); if (!list) continue;
+    list.querySelector(".activity-empty")?.remove();
+    const row = document.createElement("div"); row.className = "activity-item";
+    const a = document.createElement("span"); a.textContent = title;
+    const b = document.createElement("small"); if (node) b.append(node.cloneNode(true)); else b.textContent = detail || "";
+    row.append(a, b); list.prepend(row);
+    while (list.children.length > 60) list.lastChild.remove();
+  }
+  const n = $("activityList").children.length;
+  $("transferCount").textContent = `${n} item(s)`;
+  const fc = $("filesActivityCount"); if (fc) fc.textContent = `${n} item(s)`;
+  if (kind === "sent" || kind === "received") markUnread();
+}
+/* Small dot on the Files/Dashboard tabs when a transfer finishes while you are looking at another section. */
+function markUnread() {
+  for (const t of ["dashboard", "files"]) {
+    if (currentView === t) continue;
+    document.querySelector(`.nav-item[data-target="${t}"]`)?.classList.add("unread");
+  }
+}
+function clearActivityLists() {
+  for (const id of ACTIVITY_LISTS) {
+    const l = $(id); if (!l) continue;
+    l.replaceChildren(); const e = document.createElement("div"); e.className = "activity-empty"; e.textContent = "Cleared."; l.append(e);
+  }
 }
 
 /* ---------- Navigation (runs first; independent of every other feature) ---------- */
 const VIEWS = ["dashboard", "files", "camera", "presentation", "voice", "settings", "security", "help"];
 function showView(id) {
   if (!VIEWS.includes(id)) id = "dashboard";
+  currentView = id;
   VIEWS.forEach(v => { const el = $(v); if (el) el.hidden = v !== id; });
   document.querySelectorAll(".nav-item").forEach(b => {
-    const active = b.dataset.target === id; b.classList.toggle("active", active);
+    const active = b.dataset.target === id; b.classList.toggle("active", active); if (active) b.classList.remove("unread");
     if (active) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
   });
   if (location.hash.slice(1) !== id) history.replaceState(null, "", "#" + id);
@@ -337,7 +359,7 @@ async function handleData(peerId, data) {
       if (!hash || hash !== st.sha256) { showToast("⚠️ File failed the integrity check and was discarded"); addActivity("", `Rejected ${st.name}`, "Integrity check failed"); return; }
       const url = URL.createObjectURL(blob); downloadUrls.push(url);
       const a = document.createElement("a"); a.href = url; a.download = st.name; a.textContent = "Download ✓ verified";
-      addActivity("received", `Received ${st.relativePath}`, "", a); showToast("File received and verified! 💜"); setStatus(`Received ${st.name}. Download it from Activity.`);
+      addActivity("received", `Received ${st.relativePath}`, "", a); showToast("File received and verified! 💜 Open Files or Dashboard → Activity to download it", 6000); setStatus(`Received ${st.name}. Download it from Activity.`);
     }
   } else {
     for (const st of receiveState.values()) if (st.peerId === peerId) {
@@ -642,8 +664,8 @@ document.addEventListener("visibilitychange", () => { if (document.hidden && set
 function clearData() {
   files = []; folderFiles = []; selectedIndex = -1; renderFiles();
   downloadUrls.splice(0).forEach(u => URL.revokeObjectURL(u)); receiveState.clear(); approved.clear();
-  $("activityList").innerHTML = ""; const e = document.createElement("div"); e.className = "activity-empty"; e.textContent = "Cleared."; $("activityList").append(e);
-  for (const k in counts) { counts[k] = 0; $(k + "Metric").textContent = 0; } $("transferCount").textContent = "No activity yet";
+  clearActivityLists();
+  for (const k in counts) { counts[k] = 0; $(k + "Metric").textContent = 0; } $("transferCount").textContent = "No activity yet"; const fc = $("filesActivityCount"); if (fc) fc.textContent = "No activity yet";
 }
 on("clearDataBtn", "click", () => { clearData(); showToast("Activity and files cleared"); });
 on("leaveSessionBtn", "click", () => {
