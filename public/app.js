@@ -2,6 +2,7 @@
    so a failure in one feature can never break navigation or the rest of the app. */
 "use strict";
 const $ = id => document.getElementById(id);
+const getCameraVideo = () => document.querySelector("#camera video#cameraVideo") || document.querySelector("#camera video");
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const on = (id, ev, fn) => { const el = $(id); if (el) el.addEventListener(ev, fn); };
@@ -379,7 +380,15 @@ async function startCamera() {
       throw new Error("Camera access is unavailable. Open Gesture HCI using HTTPS (or localhost) in a supported browser.");
     }
     cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
-    const v = $("cameraVideo"); v.srcObject = cameraStream; $("cameraPlaceholder").hidden = true; await v.play();
+    const cameraVideo = getCameraVideo();
+    if (!(cameraVideo instanceof HTMLVideoElement)) {
+      throw new Error("Camera preview video element was not found. Please refresh the page and redeploy the latest project files.");
+    }
+    cameraVideo.muted = true;
+    cameraVideo.playsInline = true;
+    cameraVideo.srcObject = cameraStream;
+    $("cameraPlaceholder").hidden = true;
+    await cameraVideo.play();
     $("camIndicator").hidden = false; $("cameraBtn").textContent = "Stop camera";
     $("gestureStatus").textContent = "Loading hand tracking model (first time needs internet)…";
     const vision = await import("/vendor/mediapipe/vision_bundle.mjs");
@@ -447,7 +456,7 @@ function drawHand(pts) {
 let cand = "", candN = 0, stable = "", stableSince = 0, firedHold = false, lastScroll = 0, lastClick = 0, lastSwipe = 0, trail = [], cursorPos = { x: .5, y: .5 };
 function detectGesture() {
   if (!landmarker || !cameraStream) return;
-  const v = $("cameraVideo"); if (!v.videoWidth || v.currentTime === lastVideoTime) return; lastVideoTime = v.currentTime;
+  const v = getCameraVideo(); if (!(v instanceof HTMLVideoElement) || !v.videoWidth || v.currentTime === lastVideoTime) return; lastVideoTime = v.currentTime;
   let src = v, crop = { x0: 0, y0: 0, cw: 1, ch: 1 };
   if (boost > 1) {                                   // digital zoom: crop around the hand so far-away hands look bigger
     const vw = v.videoWidth, vh = v.videoHeight, cw = vw / boost, ch = vh / boost;
