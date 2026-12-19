@@ -389,7 +389,8 @@ function classify(lm) {
   if (d2(lm[4], lm[8]) / palm < 0.28) return "pinch";
   if (n === 4 && thumbSpan > 0.5) return "open";
   if (n === 1 && up[0]) return "point";
-  if (n === 2 && up[0] && up[1] && !up[2] && !up[3]) return "victory"; // NEXT slide: V-sign (index + middle up)
+  if (up[0] && up[1] && !up[2]) return "victory"; // NEXT slide: V-sign (index + middle up)
+  if (n === 3 && up[0] && up[1] && up[2]) return "three";      // NEXT slide: index + middle + ring up, pinky folded
   if (n === 2 && up[0] && up[3] && !up[1] && !up[2]) return "horns"; // PREVIOUS slide: index + pinky up, middle + ring folded
   if (n <= 3 && thumbSpan > 0.45 && Math.abs(dy) > Math.abs(dx) * .85 && Math.abs(dy) > 0.25) return dy < 0 ? "thumbsUp" : "thumbsDown";
   if (n === 0) return "fist";
@@ -501,6 +502,7 @@ function drawHand(pts) {
 }
 
 /* ---------- Gesture engine ---------- */
+const gHist = [];
 let cand = "", candN = 0, stable = "", stableSince = 0, firedHold = false, lastScroll = 0, lastClick = 0, lastNav = 0, firedNav = false, trail = [], cursorPos = { x: .5, y: .5 };
 function detectGesture() {
   if (!landmarker || !cameraStream) return;
@@ -516,7 +518,7 @@ function detectGesture() {
   const res = landmarker.detectForVideo(src, performance.now());
   const meter = $("distanceMeter");
   if (!res.landmarks?.length) {
-    clearHand(); trail = []; cand = ""; stable = ""; $("gestureOverlay").textContent = gestureEnabled ? "Show your hand…" : "No hand detected";
+    clearHand(); trail = []; cand = ""; stable = ""; gHist.length = 0; $("gestureOverlay").textContent = gestureEnabled ? "Show your hand…" : "No hand detected";
     meter.textContent = "Hand size: —"; meter.className = "distance-meter";
     if (++missFrames > 12) { focus.x = .5; focus.y = .5; }
     $("virtualCursor").hidden = true; $("laser").hidden = true; return;
@@ -528,10 +530,15 @@ function detectGesture() {
   const xs = raw.map(p => p.x), ys = raw.map(p => p.y), size = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
   const q = size >= .22 ? ["good", "good"] : size >= .13 ? ["OK", ""] : ["too small — raise Distance boost or move closer", "small"];
   meter.textContent = `Hand size: ${q[0]}`; meter.className = "distance-meter " + q[1];
-  const g = classify(raw), now = Date.now();
-  $("gestureOverlay").textContent = `Detected: ${g}  ·  v4.1.3 · V-sign = NEXT · Horns = PREVIOUS`;
+  const rawG = classify(raw), now = Date.now();
+  gHist.push(rawG); if (gHist.length > 6) gHist.shift();
+  const votes = {}; gHist.forEach(x => votes[x] = (votes[x] || 0) + 1);
+  const top = Object.keys(votes).sort((a, b) => votes[b] - votes[a])[0];
+  const g = votes[top] >= 4 ? top : (cand || rawG);          // needs 4 of the last 6 frames to agree
+  const fu = fingersUp(raw).map(b => b ? 1 : 0);
+  $("gestureOverlay").textContent = `Detected: ${g} · I${fu[0]} M${fu[1]} R${fu[2]} P${fu[3]} · v4.1.4`;
   candN = g === cand ? candN + 1 : 1; cand = g;
-  if (candN >= 3 && g !== stable) { stable = g; stableSince = now; firedHold = false; }
+  if (candN >= 2 && g !== stable) { stable = g; stableSince = now; firedHold = false; }
   if (!gestureEnabled) return;
 
   // cursor / laser (index finger). x is mirrored so it matches the preview.
@@ -548,8 +555,8 @@ function detectGesture() {
   }
 
   // Next / previous: two distinct held poses (no swiping). Hold the pose ~0.4 s; it fires once per pose.
-  //   V-sign (index + middle only) -> NEXT      Horns (index + pinky only) -> PREVIOUS
-  const isNext = stable === "victory", isPrev = stable === "horns";
+  //   V-sign (index + middle) or 3 fingers -> NEXT      Horns (index + pinky) -> PREVIOUS
+  const isNext = stable === "victory" || stable === "three", isPrev = stable === "horns";
   if ((isNext || isPrev) && !firedNav && now - stableSince > 400 && now - lastNav > settings.cooldown) {
     firedNav = true; lastNav = now;
     navigate(isNext ? 1 : -1, isNext ? "V-sign pose" : "Horns pose");
