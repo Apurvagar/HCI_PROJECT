@@ -82,3 +82,7 @@
 - Next slide/file: hold **3 fingers up** (index + middle + ring) for ~0.4 s.
 - Previous slide/file: hold the **horns sign** (index + pinky up, middle + ring folded) for ~0.4 s.
 - Each pose fires once per hold; change pose or lower the hand to repeat. Uses the existing cooldown setting.
+
+## 4.1.1 — Easier "next" gesture
+- Next slide is now the held V-sign (index + middle). The 3-finger pose was unreliable (pinky tends to rise, reading as open palm), so it stays only as an alias.
+- V-sign is checked before the thumbs gestures so it is not misread.

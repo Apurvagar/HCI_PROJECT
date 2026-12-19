@@ -10,12 +10,12 @@ All browser libraries (MediaPipe, PDF.js, JSZip) are installed from npm and serv
 Only the hand-tracking model file is downloaded once from storage.googleapis.com.
 
 ## Using it
-- **Presentation:** Presentation → Open PDF → Start presenting with gestures. Hold 3 fingers up (index+middle+ring) = next, hold the horns sign (index+pinky) = previous. Index finger = laser pointer. Press Full screen.
+- **Presentation:** Presentation → Open PDF → Start presenting with gestures. Hold the V-sign (index+middle) = next, hold the horns sign (index+pinky) = previous. Index finger = laser pointer. Press Full screen.
 - **From a distance (2–4 m):** raise *Distance boost* in Camera & Gestures and watch the "Hand size" indicator. Gesture thresholds scale with hand size. Test in the real room first.
 - **Sidebar:** Dashboard, Files, Camera & Gestures, Presentation, Voice Control, Settings, Privacy & Security, Help (also the "?" in the top bar).
 
 ## Gestures
-3 fingers held = next slide/file · Horns (index+pinky) held = previous slide/file · Index finger (cursor/laser) · Pinch (click) · Thumbs up/down (scroll) · Fist held 1.5 s (send selected file).
+V-sign held = next slide/file · Horns (index+pinky) held = previous slide/file · Index finger (cursor/laser) · Pinch (click) · Thumbs up/down (scroll) · Fist held 1.5 s (send selected file).
 
 ## Security design
 - Camera frames and landmarks never leave the browser.
