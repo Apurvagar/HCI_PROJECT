@@ -48,7 +48,7 @@ function limited(key, max, windowMs) {
 }
 setInterval(() => { const now = Date.now(); for (const [k, v] of hits) if (now - v.t > 120000) hits.delete(k); }, 60000).unref();
 
-app.use(express.static(path.join(__dirname, 'public'), { maxAge: '1h' }));
+app.use(express.static(path.join(__dirname, 'public'), { maxAge: 0, etag: false, lastModified: false, setHeaders: res => res.set('Cache-Control', 'no-store') }));
 // Self-hosted browser libraries (no CDN dependency).
 const nm = p => path.join(__dirname, 'node_modules', p);
 app.use('/vendor/pdfjs', express.static(nm('pdfjs-dist/build')));
