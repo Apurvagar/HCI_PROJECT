@@ -389,11 +389,11 @@ function classify(lm) {
   if (d2(lm[4], lm[8]) / palm < 0.28) return "pinch";
   if (n === 4 && thumbSpan > 0.5) return "open";
   if (n === 1 && up[0]) return "point";
+  if (n === 2 && up[0] && up[1] && !up[2] && !up[3]) return "victory"; // NEXT slide: V-sign (index + middle up)
   if (n === 3 && up[0] && up[1] && up[2]) return "three";      // NEXT slide: index + middle + ring up, pinky folded
   if (n === 2 && up[0] && up[3] && !up[1] && !up[2]) return "horns"; // PREVIOUS slide: index + pinky up, middle + ring folded
   if (n <= 3 && thumbSpan > 0.45 && Math.abs(dy) > Math.abs(dx) * .85 && Math.abs(dy) > 0.25) return dy < 0 ? "thumbsUp" : "thumbsDown";
   if (n === 0) return "fist";
-  if (n === 2 && up[0] && up[1]) return "victory";
   return "none";
 }
 function cameraErrorMessage(e) {
@@ -483,7 +483,7 @@ on("presentationModeBtn", "click", async () => {
   if (!cameraStream || !landmarker) return;
   presenting = true; setGestures(true);
   $("presentationModeBtn").textContent = "Stop presenting"; $("presentationModeStatus").textContent = "Gestures on"; $("presentationModeStatus").classList.add("live");
-  showToast("3 fingers = next slide · Horns (index + pinky) = previous slide");
+  showToast("V-sign = next slide · Horns (index + pinky) = previous slide");
 });
 function clearHand() { const c = $("handCanvas"), x = c.getContext("2d"); if (x) x.clearRect(0, 0, c.width, c.height); }
 function coverMap() {
@@ -549,12 +549,13 @@ function detectGesture() {
   }
 
   // Next / previous: two distinct held poses (no swiping). Hold the pose ~0.4 s; it fires once per pose.
-  //   3 fingers (index + middle + ring)  -> NEXT      Horns (index + pinky) -> PREVIOUS
-  if ((stable === "three" || stable === "horns") && !firedNav && now - stableSince > 400 && now - lastNav > settings.cooldown) {
+  //   V-sign (index + middle) or 3 fingers -> NEXT      Horns (index + pinky) -> PREVIOUS
+  const isNext = stable === "victory" || stable === "three", isPrev = stable === "horns";
+  if ((isNext || isPrev) && !firedNav && now - stableSince > 400 && now - lastNav > settings.cooldown) {
     firedNav = true; lastNav = now;
-    navigate(stable === "three" ? 1 : -1, stable === "three" ? "3-finger pose" : "Horns pose");
+    navigate(isNext ? 1 : -1, isNext ? "V-sign pose" : "Horns pose");
   }
-  if (stable !== "three" && stable !== "horns") firedNav = false;
+  if (!isNext && !isPrev) firedNav = false;
   trail = [];
 
   if (g === "pinch" && stable === "pinch" && now - lastClick > 800) {
