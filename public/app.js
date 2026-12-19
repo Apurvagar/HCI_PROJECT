@@ -389,6 +389,8 @@ function classify(lm) {
   if (d2(lm[4], lm[8]) / palm < 0.28) return "pinch";
   if (n === 4 && thumbSpan > 0.5) return "open";
   if (n === 1 && up[0]) return "point";
+  if (n === 3 && up[0] && up[1] && up[2]) return "three";      // NEXT slide: index + middle + ring up, pinky folded
+  if (n === 2 && up[0] && up[3] && !up[1] && !up[2]) return "horns"; // PREVIOUS slide: index + pinky up, middle + ring folded
   if (n <= 3 && thumbSpan > 0.45 && Math.abs(dy) > Math.abs(dx) * .85 && Math.abs(dy) > 0.25) return dy < 0 ? "thumbsUp" : "thumbsDown";
   if (n === 0) return "fist";
   if (n === 2 && up[0] && up[1]) return "victory";
@@ -481,7 +483,7 @@ on("presentationModeBtn", "click", async () => {
   if (!cameraStream || !landmarker) return;
   presenting = true; setGestures(true);
   $("presentationModeBtn").textContent = "Stop presenting"; $("presentationModeStatus").textContent = "Gestures on"; $("presentationModeStatus").classList.add("live");
-  showToast("Swipe an open palm right/left to change slides");
+  showToast("3 fingers = next slide · Horns (index + pinky) = previous slide");
 });
 function clearHand() { const c = $("handCanvas"), x = c.getContext("2d"); if (x) x.clearRect(0, 0, c.width, c.height); }
 function coverMap() {
@@ -500,7 +502,7 @@ function drawHand(pts) {
 }
 
 /* ---------- Gesture engine ---------- */
-let cand = "", candN = 0, stable = "", stableSince = 0, firedHold = false, lastScroll = 0, lastClick = 0, lastSwipe = 0, trail = [], cursorPos = { x: .5, y: .5 };
+let cand = "", candN = 0, stable = "", stableSince = 0, firedHold = false, lastScroll = 0, lastClick = 0, lastNav = 0, firedNav = false, trail = [], cursorPos = { x: .5, y: .5 };
 function detectGesture() {
   if (!landmarker || !cameraStream) return;
   const v = $("cameraVideo"); if (!v.videoWidth || v.currentTime === lastVideoTime) return; lastVideoTime = v.currentTime;
@@ -546,15 +548,14 @@ function detectGesture() {
     cur.style.left = clamp(cursorPos.x, 0, 1) * innerWidth + "px"; cur.style.top = clamp(cursorPos.y, 0, 1) * innerHeight + "px";
   }
 
-  // swipes (hand centre moved ≥ 18% of the frame within 0.7 s)
-  trail.push({ t: now, x: lm[9].x }); trail = trail.filter(p => now - p.t < 700);
-  const openish = fingersUp(raw).filter(Boolean).length >= 3 && g !== "pinch";
-  const swipeAllowed = now - lastSwipe > settings.cooldown;
-  if (swipeAllowed && trail.length > 3 && ((presenting && openish) || g === "victory")) {
-    const dx = trail[0].x - lm[9].x;                // raw camera x decreases when you move to YOUR right
-    if (Math.abs(dx) > .18) { lastSwipe = now; trail = []; navigate(dx > 0 ? 1 : -1, g === "victory" ? "V-sign swipe" : "Palm swipe"); }
+  // Next / previous: two distinct held poses (no swiping). Hold the pose ~0.4 s; it fires once per pose.
+  //   3 fingers (index + middle + ring)  -> NEXT      Horns (index + pinky) -> PREVIOUS
+  if ((stable === "three" || stable === "horns") && !firedNav && now - stableSince > 400 && now - lastNav > settings.cooldown) {
+    firedNav = true; lastNav = now;
+    navigate(stable === "three" ? 1 : -1, stable === "three" ? "3-finger pose" : "Horns pose");
   }
-  if (!(presenting && openish) && g !== "victory") trail = [];
+  if (stable !== "three" && stable !== "horns") firedNav = false;
+  trail = [];
 
   if (g === "pinch" && stable === "pinch" && now - lastClick > 800) {
     lastClick = now; const el = document.elementFromPoint(cursorPos.x * innerWidth, cursorPos.y * innerHeight)?.closest("button,a,summary,label,select,input");
