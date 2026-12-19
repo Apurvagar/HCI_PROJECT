@@ -390,7 +390,6 @@ function classify(lm) {
   if (n === 4 && thumbSpan > 0.5) return "open";
   if (n === 1 && up[0]) return "point";
   if (n === 2 && up[0] && up[1] && !up[2] && !up[3]) return "victory"; // NEXT slide: V-sign (index + middle up)
-  if (n === 3 && up[0] && up[1] && up[2]) return "three";      // NEXT slide: index + middle + ring up, pinky folded
   if (n === 2 && up[0] && up[3] && !up[1] && !up[2]) return "horns"; // PREVIOUS slide: index + pinky up, middle + ring folded
   if (n <= 3 && thumbSpan > 0.45 && Math.abs(dy) > Math.abs(dx) * .85 && Math.abs(dy) > 0.25) return dy < 0 ? "thumbsUp" : "thumbsDown";
   if (n === 0) return "fist";
@@ -549,8 +548,8 @@ function detectGesture() {
   }
 
   // Next / previous: two distinct held poses (no swiping). Hold the pose ~0.4 s; it fires once per pose.
-  //   V-sign (index + middle) or 3 fingers -> NEXT      Horns (index + pinky) -> PREVIOUS
-  const isNext = stable === "victory" || stable === "three", isPrev = stable === "horns";
+  //   V-sign (index + middle only) -> NEXT      Horns (index + pinky only) -> PREVIOUS
+  const isNext = stable === "victory", isPrev = stable === "horns";
   if ((isNext || isPrev) && !firedNav && now - stableSince > 400 && now - lastNav > settings.cooldown) {
     firedNav = true; lastNav = now;
     navigate(isNext ? 1 : -1, isNext ? "V-sign pose" : "Horns pose");
