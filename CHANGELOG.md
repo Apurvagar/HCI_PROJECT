@@ -76,3 +76,9 @@
 ## 4.0.2 — Transfer activity visible where you are
 - Fixed: sent/received files appeared to produce no update because the Activity list only lived on the Dashboard tab. The list (and Download link for received files) now also appears under Files.
 - A pink dot appears on the Dashboard/Files tabs when a transfer completes while you are on another section; the "received" toast stays longer.
+
+## 4.1.0 — Swipe-free slide navigation
+- Removed swipe-based next/previous (open-palm and V-sign swipes) because they were unreliable.
+- Next slide/file: hold **3 fingers up** (index + middle + ring) for ~0.4 s.
+- Previous slide/file: hold the **horns sign** (index + pinky up, middle + ring folded) for ~0.4 s.
+- Each pose fires once per hold; change pose or lower the hand to repeat. Uses the existing cooldown setting.
