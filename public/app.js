@@ -530,7 +530,7 @@ function detectGesture() {
   const q = size >= .22 ? ["good", "good"] : size >= .13 ? ["OK", ""] : ["too small — raise Distance boost or move closer", "small"];
   meter.textContent = `Hand size: ${q[0]}`; meter.className = "distance-meter " + q[1];
   const g = classify(raw), now = Date.now();
-  $("gestureOverlay").textContent = `Detected: ${g}`;
+  $("gestureOverlay").textContent = `Detected: ${g}  ·  v4.1.1 (V-sign = next, horns = previous)`;
   candN = g === cand ? candN + 1 : 1; cand = g;
   if (candN >= 3 && g !== stable) { stable = g; stableSince = now; firedHold = false; }
   if (!gestureEnabled) return;
